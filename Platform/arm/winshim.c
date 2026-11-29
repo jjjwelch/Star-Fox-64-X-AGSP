@@ -486,7 +486,11 @@ LPVOID VirtualAlloc(LPVOID addr, size_t size, DWORD type, DWORD prot)
     {
         p = mmap(addr, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE |
                  (addr ? MAP_FIXED_NOREPLACE : 0), -1, 0);
-        return p == MAP_FAILED ? NULL : p;
+        if (p == MAP_FAILED)
+            return NULL;
+        if ((type & MEM_COMMIT) && mprotect(p, size, PROT_READ | PROT_WRITE) != 0)
+            return NULL;
+        return p;
     }
     if (type & MEM_COMMIT)
     {
