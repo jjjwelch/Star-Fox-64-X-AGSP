@@ -1849,10 +1849,14 @@ int pvr_init(const pvr_init_params_t *params)
     if (arm_video_open(&sWinW, &sWinH) != 0)
     {
         dbglog(DBG_CRITICAL, "pvr: no window\n");
+        arm_exit_now();         /* nothing to show: do not hang around holding the sound device */
         return -1;
     }
     if (gl_load() != 0)
+    {
+        arm_exit_now();
         return -1;
+    }
     ren = (const char *)glGetString(GL_RENDERER);
     ver = (const char *)glGetString(GL_VERSION);
     ext = (const char *)glGetString(GL_EXTENSIONS);

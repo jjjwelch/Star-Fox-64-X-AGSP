@@ -85,9 +85,32 @@ def main():
     exe = os.path.join(a.out, "sf64.arm")
     objs = [os.path.join(obj, s.replace("/", "__") + ".o") for s in srcs]
     extra = sorted(glob_asset_objs(a.out))
-    cmd = ZIG + ["-o", exe] + objs + extra + [os.path.join(a.sdl, "libSDL2.a"),
-           "-Wl,--image-base=0x20000000", "-Wl,--wrap=fopen", "-lm", "-lpthread", "-ldl", "-lrt"]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    # SDL's KMS/DRM driver calls libdrm, gbm and EGL; on the console all of those come from
+    # libmali.so.1. The program names it as a library it needs; for the link, a stand-in of
+    # that name exports whatever the first link found undefined (the real one is used at run time).
+    stub = os.path.join(a.out, "stub")
+    os.makedirs(stub, exist_ok=True)
+
+    def link(names):
+        with open(os.path.join(stub, "stub.c"), "w") as f:
+            f.write("int sf64_mali_stub;\n" + "".join("void %s(void){}\n" % n for n in names))
+        r0 = subprocess.run(ZIG + ["-shared", "-Wl,-soname,libmali.so.1", "-o", os.path.join(stub, "libmali.so.1"),
+                                   os.path.join(stub, "stub.c")], capture_output=True, text=True)
+        if r0.returncode:
+            sys.stdout.write(r0.stderr)
+            sys.exit(1)
+        c = ZIG + ["-o", exe] + objs + extra + [os.path.join(a.sdl, "libSDL2.a"),
+               "-Wl,--image-base=0x20000000", "-Wl,--wrap=fopen", "-L" + stub, "-l:libmali.so.1",
+               "-lm", "-lpthread", "-ldl", "-lrt"]
+        return subprocess.run(c, capture_output=True, text=True)
+
+    import re
+    r = link([])
+    if r.returncode:
+        names = sorted(set(re.findall(r"undefined symbol: (\w+)", r.stderr)))
+        if names and all(re.match(r"(drm|gbm_|egl|EGL)", n) for n in names):
+            print("libmali provides:", " ".join(names))
+            r = link(names)
     sys.stdout.write("\n".join(r.stderr.splitlines()[:40]) + "\n")
     if r.returncode:
         sys.exit(1)
