@@ -19,6 +19,7 @@ SWAP = {  # upstream Xbox file -> ARM replacement
     "Platform/xbox/aica/aica_mixer_xbox.c": "Platform/arm/aica_mixer_arm.c",
     "Platform/xbox/xbox_main.c": "Platform/arm/arm_main.c",
 }
+ROM_DERIVED = ("src/dc/ast_radio.c", "src/audio/aica_sample_table.c")
 EXTRA = ["Platform/arm/winshim.c", "Platform/arm/arm_video.c"]
 
 DEFS = ["TARGET_XBOX=1", "TARGET_ARM=1", "COMPILER_GCC", "NON_MATCHING=1", "AVOID_UB=1", "GBI_FLOATS",
@@ -39,6 +40,8 @@ def sources():
     for s in srcs:
         if s == "Platform/xbox/gen/asset_symbols.c":
             s = "Platform/arm/gen/asset_symbols.c"
+        if s in ROM_DERIVED:
+            continue            # the converter lays these out from the ROM (extra.bin)
         out.append(SWAP.get(s, s))
     return out + EXTRA
 

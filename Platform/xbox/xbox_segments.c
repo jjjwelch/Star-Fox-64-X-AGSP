@@ -18,6 +18,7 @@
 #include "xbox_xtl.h"
 
 #include <stdint.h>
+#include <stdio.h>
 
 #include <kos/dbglog.h>
 #include <arch/arch.h>
@@ -72,6 +73,24 @@ void xbox_segments_init(void)
         SEG_BUF[s - 1] = (uint8_t *)p;
         SEG_PAGECOUNT[s - 1] = size / SEG_PAGE;
     }
+#ifdef TARGET_ARM
+    /* the radio messages and the AICA sample table, made from the ROM by the
+     * converter and linked at 0x10000000 (tools/arm/arm_assets.py) */
+    {
+        FILE *f = fopen("D:/data/sf_data/extra.bin", "rb");
+        uint32_t size = (ARM_EXTRA_SIZE + SEG_PAGE - 1) & ~(SEG_PAGE - 1);
+        void *p = VirtualAlloc((void *)(uintptr_t)SEG_END, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+
+        if (f == NULL || p != (void *)(uintptr_t)SEG_END ||
+            fread(p, 1, ARM_EXTRA_SIZE, f) != ARM_EXTRA_SIZE)
+        {
+            dbglog(DBG_CRITICAL, "segments: cannot load data/sf_data/extra.bin at 0x%08x (%p)\n",
+                   (unsigned)SEG_END, p);
+            arch_abort();
+        }
+        fclose(f);
+    }
+#endif
     SEG_BUF[0xB - 1] = SEG_BUF[6 - 1];
     SEG_PAGECOUNT[0xB - 1] = SEG_PAGECOUNT[6 - 1];
     dbglog(DBG_INFO, "segments: 1-F committed at their N64 addresses\n");

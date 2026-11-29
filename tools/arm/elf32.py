@@ -29,7 +29,8 @@ class Section(object):
 
     @property
     def is_dropped(self):
-        return not self.alloc
+        return (not self.alloc or self.name.startswith((".eh_frame", ".note", ".comment", ".debug", ".stab"))
+                or self.name == ".llvm_addrsig")
 
 
 class Symbol(object):

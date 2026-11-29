@@ -27,6 +27,16 @@ COMMON = ["-std=gnu17", "-ffp-contract=off", "-fno-strict-aliasing", "-fwrapv", 
 
 def compile_command(src, obj, extra=()):
     cc = os.environ.get("SF64_CC")
+    if cc and "tcc" in os.path.basename(shlex.split(cc)[0]).lower():
+        # TinyCC (the Windows converter's compiler): i386 ELF objects; its own headers
+        # stand in for the C library's. TARGET_ARM keeps the game's headers off <xmmintrin.h>.
+        td = os.environ["SF64_TCC_DIR"]
+        cmd = shlex.split(cc) + ["-nostdinc", "-B", td, "-I", os.path.join(td, "include"),
+                                 "-I", os.path.join(td, "sysinc")]
+        for p in xbconfig.INCLUDE_PATHS:
+            cmd += ["-I", os.path.join(ROOT, p)]
+        cmd += ["-DTARGET_ARM=1"] + ["-D" + d for d in xbconfig.DEFINES] + ["-w", "-c", src, "-o", obj]
+        return cmd
     if cc:
         cmd = shlex.split(cc)
     else:
@@ -44,8 +54,41 @@ ba.OBJ_DIR = os.environ.get("SF64_OBJ_DIR", os.path.join(ROOT, "build", "arm_ass
 ba.DATA_DIR = os.environ.get("SF64_DATA_DIR", os.path.join(ROOT, "data", "sf_data"))
 ba.GEN_DIR = os.environ.get("SF64_GEN_DIR", os.path.join(ROOT, "Platform", "arm", "gen"))
 
+# The radio messages (src/dc/ast_radio.c) and the AICA sample table are made
+# from the ROM too, so the program itself must not hold them: they are laid out
+# as one more segment, "extra", at 0x10000000, which xbox_segments.c loads.
+EXTRA = "ast_extra"
+ba.SEGMENTS.append((EXTRA, 0x10, "extra.bin"))
+ba.ASSET_ELFS.append(EXTRA)
+_orig_compile_one = ba.compile_one
+
+
+def compile_one(name):
+    if name != EXTRA:
+        return _orig_compile_one(name)
+    os.makedirs(ba.OBJ_DIR, exist_ok=True)
+    src = os.path.join(ba.OBJ_DIR, EXTRA + ".c")
+    with open(src, "w") as f:
+        f.write('#include "src/dc/ast_radio.c"\n#include "src/audio/aica_sample_table.c"\n')
+    obj = os.path.join(ba.OBJ_DIR, EXTRA + ".obj")
+    if os.path.exists(obj):
+        os.remove(obj)
+    r = subprocess.run(compile_command(src, obj, xbconfig.ASSET_FLAGS), cwd=ROOT,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return (name, r.stderr[-4000:]) if r.returncode else (name, None)
+
+
+ba.compile_one = compile_one
+
 import elf32
 ba.coff = elf32               # ELF REL objects (tinycc, zig) read by the same Placed
 
 ba.main()
 
+# the size of the extra segment, for xbox_segments.c
+sz = os.path.getsize(os.path.join(ba.DATA_DIR, "extra.bin"))
+p = os.path.join(ba.GEN_DIR, "seg_sizes.h")
+t = open(p).read()
+if "ARM_EXTRA_SIZE" not in t:
+    t = t.replace("#endif", "#define ARM_EXTRA_SIZE 0x%06x\n\n#endif" % sz)
+    open(p, "w").write(t)
