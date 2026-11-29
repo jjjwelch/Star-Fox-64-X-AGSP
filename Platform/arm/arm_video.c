@@ -17,6 +17,7 @@
 #include <SDL2/SDL.h>
 
 #include "arm.h"
+#include <kos/dbglog.h>
 
 /* ------------------------------------------------------------------ ini */
 
@@ -245,11 +246,17 @@ static void ev_scan(void)
             close(fd);
     }
     closedir(d);
+    dbglog(DBG_NOTICE, "home: %d input device(s) with a Home/Mode key\n", sEvN);
 }
 
+extern void arm_log_flush_exit(void);
+
+/* leave now: flush the log and end the process (SDL's DRM state is restored by the kernel
+ * when the process goes) */
 void arm_exit_now(void)
 {
     sQuit = 1;
+    arm_log_flush_exit();
 }
 
 int arm_quit_requested(void)
@@ -289,8 +296,13 @@ void arm_poll(void)
     homeNow = evHome || (arm_pad_guide_ms && t - arm_pad_guide_ms < 150);
     if (homeNow && !sHomeDown)
         sHomeSince = t;
+    if (homeNow && !sHomeDown)
+        dbglog(DBG_NOTICE, "home down (%s)\n", evHome ? "evdev" : "pad");
     sHomeDown = homeNow;
     if (sHomeDown && t - sHomeSince >= 1000)
-        sQuit = 1;
+    {
+        dbglog(DBG_NOTICE, "home held: quitting\n");
+        arm_exit_now();
+    }
     arm_pads_update();
 }

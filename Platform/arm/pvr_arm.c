@@ -1600,6 +1600,29 @@ static void select_target(const XbState *s)
         set_target(sSceneFbo, sFboW, sFboH);
 }
 
+/* trace=N in sf64.ini: log every draw of frames N and N+1 (list, depth z range, depth test, blend, texture) */
+static int sTraceAt, sFrameNo, sTraceLines;
+
+static void trace_draw(const char *tag, const XbVert *v, uint32_t n, const XbState *s)
+{
+    uint32_t i;
+    float zmin = 1e30f, zmax = 0.0f;
+
+    if (sTraceAt <= 0 || sFrameNo < sTraceAt || sFrameNo > sTraceAt + 1 || sTraceLines > 1500)
+        return;
+    for (i = 0; i < n; i++)
+    {
+        float z = v[i].w > 0.0f ? 1.0f / v[i].w : 0.0f;
+
+        if (z < zmin) zmin = z;
+        if (z > zmax) zmax = z;
+    }
+    sTraceLines++;
+    dbglog(DBG_NOTICE, "trace f%d %s n=%u z=%g..%g cmp=%u wr=%u blend=%u/%u tex=%u alpha=%u\n", sFrameNo, tag,
+           (unsigned)n, zmin, zmax, s->depth_cmp & 7, s->depth_write, s->blend_src, s->blend_dst,
+           s->textured ? s->tex : 0u, s->use_alpha);
+}
+
 static void draw_batches(int li)
 {
     uint32_t i;
@@ -1611,6 +1634,7 @@ static void draw_batches(int li)
 
         select_target(s);
         apply_state(s);
+        trace_draw(li ? "PT" : "OP", &sVerts[b->first], b->count, s);
         draw_verts(&sVerts[b->first], b->count);
     }
 }
@@ -1648,6 +1672,7 @@ static void draw_translucent(void)
             n++;
         select_target(s);
         apply_state(s);
+        trace_draw("TR", &sSorted[start * 3], n * 3, s);
         draw_verts(&sSorted[start * 3], n * 3);
         start += n;
     }
@@ -1758,6 +1783,8 @@ int pvr_scene_finish(void)
     {
         present();
         arm_video_swap();
+        sFrameNo++;
+        sTraceLines = 0;
         if (arm_quit_requested())
             arm_exit_now();
     }
@@ -1849,6 +1876,7 @@ int pvr_init(const pvr_init_params_t *params)
     if (sRenderLines > 1080)
         sRenderLines = 1080;
     sCullSwap = arm_cfg_int("cullswap", 0) ? 1 : 0;
+    sTraceAt = arm_cfg_int("trace", 0);
     sFilterForce = arm_cfg_int("filter", -1);
 
     if (arm_video_open(&sWinW, &sWinH) != 0)
