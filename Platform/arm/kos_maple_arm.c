@@ -53,6 +53,8 @@ typedef struct
     int a, b, x, y, l1, r1, l2, r2, start, select, guide;
     int du, dd, dl, dr;
     int lx, ly, rx, ry;             /* -32768..32767, +y down */
+    unsigned act;                   /* the game's buttons, as buttons.txt (or the built-in layout) puts them: PM_* */
+    int sx, sy;                     /* the stick that flies (buttons.txt "stick ="), -32768..32767, +y down */
     int stock;                      /* the console's own pad */
 } Raw;
 
@@ -63,7 +65,12 @@ typedef struct
     SDL_Joystick *js;
     int stock;
     int slot;                       /* player order key */
+    int kind;                       /* K_CONSOLE, K_PS4 or K_PAD: the buttons.txt section */
+    int idx;                        /* SDL's device index (for the log) */
+    uint32_t prev;
 } Src;
+
+#include "arm_padmap.h"
 
 typedef struct
 {
@@ -307,6 +314,8 @@ static void rescan_locked(void)
                 continue;
             memset(s, 0, sizeof(*s));
             s->stock = stock;
+            s->idx = i;
+            s->kind = stock ? K_CONSOLE : (SDL_JoystickGetDeviceVendor(i) == 0x054c ? K_PS4 : K_PAD);
             if (SDL_IsGameController(i))
                 s->gc = SDL_GameControllerOpen(i);
             if (s->gc)
@@ -328,7 +337,8 @@ static void rescan_locked(void)
             snprintf(line, sizeof(line), "pad: #%d \"%s\" %04x:%04x is a gamecontroller: %d%s\n", i,
                      SDL_JoystickNameForIndex(i) ? SDL_JoystickNameForIndex(i) : "?",
                      SDL_JoystickGetDeviceVendor(i), SDL_JoystickGetDeviceProduct(i),
-                     SDL_IsGameController(i) ? 1 : 0, is_stock(i) ? " (console pad)" : "");
+                     SDL_IsGameController(i) ? 1 : 0,
+                     is_stock(i) ? " (console pad, [console])" : (SDL_JoystickGetDeviceVendor(i) == 0x054c ? " ([ps4])" : " ([pad])"));
             arm_log_write(line);
         }
         logged = n;
@@ -460,6 +470,18 @@ static void read_src(const Src *s, Raw *r)
         if (na > 4) { v = SDL_JoystickGetAxis(j, 3); if (abs(v) > abs(r->ry)) r->ry = v; }
 #undef JB
     }
+    {
+        const Map *m = &sMap[s->kind];
+        int a, x, y;
+
+        log_presses((Src *)s);
+        for (a = 0; a < NACT; a++)
+            if (list_down(s, &m->act[a]))
+                r->act |= sActs[a].mask;
+        src_stick(s, m->stick, &x, &y);
+        if (abs(x) > abs(r->sx)) r->sx = x;
+        if (abs(y) > abs(r->sy)) r->sy = y;
+    }
 }
 
 static int thumb(int v)
@@ -473,52 +495,34 @@ static int thumb(int v)
     return j;
 }
 
-/* Raw pad state -> the Dreamcast pad the game reads */
+/* Raw pad state -> the Dreamcast pad the game reads (the game's own mapping is in src/sys/sys_joybus.c):
+ * game A -> CONT_A, game B -> CONT_X, C-up / C-right -> D-pad up / right, C-down -> CONT_B, C-left -> CONT_Y,
+ * L -> CONT_Z, Z -> the left trigger, R -> the right trigger. Which pad button is which comes from buttons.txt. */
 static void build_state(const Raw *r, cont_state_t *s)
 {
-    int lx = r->rx, ly = r->ry;
-
     memset(s, 0, sizeof(*s));
-    if (r->a)
+    if (r->act & PM_A)
         s->buttons |= CONT_A;
-    if (r->x || (r->stock && r->b))
-        s->buttons |= CONT_X;                   /* game B */
-    if (r->y)
-        s->buttons |= CONT_Y;                   /* C-left */
-    if (r->b && !r->stock)
-        s->buttons |= CONT_B;                   /* C-down */
-    if (r->l1)
-        s->buttons |= CONT_Z;                   /* game L, via the Dreamcast pad's Z */
-    if (r->start)
-        s->buttons |= CONT_START;
-    if (r->du)
-        s->buttons |= CONT_DPAD_UP;
-    if (r->dd)
-        s->buttons |= CONT_DPAD_DOWN;
-    if (r->dl)
-        s->buttons |= CONT_DPAD_LEFT;
-    if (r->dr)
-        s->buttons |= CONT_DPAD_RIGHT;
-    /* the right stick is the C buttons (C-left / C-down share Y / B above) */
-    if (ly < -16000)
-        s->buttons |= CONT_DPAD_UP;             /* C-up */
-    if (lx > 16000)
-        s->buttons |= CONT_DPAD_RIGHT;          /* C-right */
-    if (lx < -16000)
+    if (r->act & PM_B)
+        s->buttons |= CONT_X;
+    if (r->act & PM_CL)
         s->buttons |= CONT_Y;
-    if (ly > 16000)
+    if (r->act & PM_CD)
         s->buttons |= CONT_B;
-    /* triggers: L2 or R2 -> Z (the game's ltrig), R1 -> R (its rtrig) */
-    s->ltrig = (r->l2 || r->r2 || (r->stock && r->select)) ? 255 : 0;
-    s->rtrig = r->r1 ? 255 : 0;
-    s->joyx = thumb(r->lx);
-    s->joyy = thumb(r->ly);
+    if (r->act & PM_CU)
+        s->buttons |= CONT_DPAD_UP;
+    if (r->act & PM_CR)
+        s->buttons |= CONT_DPAD_RIGHT;
+    if (r->act & PM_L)
+        s->buttons |= CONT_Z;
+    if (r->act & PM_START)
+        s->buttons |= CONT_START;
+    s->ltrig = (r->act & PM_Z) ? 255 : 0;
+    s->rtrig = (r->act & PM_R) ? 255 : 0;
+    s->joyx = thumb(r->sx);
+    s->joyy = thumb(r->sy);
     if (s->joyy > 127)
         s->joyy = 127;
-    s->joy2x = thumb(r->rx);
-    s->joy2y = thumb(r->ry);
-    if (s->joy2y > 127)
-        s->joy2y = 127;
 }
 
 /* once a frame from the render thread (arm_poll) */
@@ -529,6 +533,8 @@ void arm_pads_update(void)
 
     if (!sReady)
         xbox_maple_init();
+    if (!sMapsLoaded)
+        load_maps();
     SDL_JoystickUpdate();
     if (sRescan || (++sFrame % 120) == 0)
     {
