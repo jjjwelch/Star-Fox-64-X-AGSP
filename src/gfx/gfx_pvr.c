@@ -881,6 +881,18 @@ static void gfx_pvr_start_frame(void) {
 // with depth-write at the nearest z, so the mask also OCCLUDES any PT/TR that bleeds into the border
 // (they depth-test against the mask's near z and lose). Injected while the OP list is still open.
 static void gfx_pvr_draw_edge_mask(void) {
+#if defined(TARGET_ARM)
+    /* the console shows the whole picture: edgemask=1 in sf64.ini brings the N64's overscan border back */
+    {
+        extern int arm_cfg_int(const char *key, int def);
+        static int sMask = -1;
+
+        if (sMask < 0)
+            sMask = arm_cfg_int("edgemask", 0) ? 1 : 0;
+        if (!sMask)
+            return;
+    }
+#endif
     const float W = (float) DC_FB_W, H = (float) DC_FB_H;
     const float b = 8.0f * (W / 320.0f);      // 8 px border at 320 wide, 16 at 640
     const float Z = 1000000.0f;               // z = 1/w, huge == nearest -> in front of all geometry
