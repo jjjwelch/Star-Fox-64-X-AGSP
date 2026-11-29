@@ -75,3 +75,7 @@ tools/aica/_ya2beam.so
 # the game's radio messages: Torch's extraction plus the Dreamcast port's
 # button-name edits (tools/xbox/radio_messages.py), made every build
 /src/dc/ast_radio.c
+
+# ARM port: generated from the ROM by tools/arm/arm_assets.py, and build output
+/Platform/arm/gen/
+/build/

@@ -9,9 +9,13 @@
 #ifndef XBOX_XTL_WRAPPER_H
 #define XBOX_XTL_WRAPPER_H
 
+#ifdef TARGET_ARM
+#include "../arm/xtl.h"
+#else
 #ifndef __cplusplus
 #define __D3DX8MATH_INL__
 #endif
 #include <xtl.h>
+#endif
 
 #endif /* XBOX_XTL_WRAPPER_H */

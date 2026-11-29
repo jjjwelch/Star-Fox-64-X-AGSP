@@ -33,7 +33,11 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
+#ifdef TARGET_ARM
+#define SHZ_ARM_NOSSE 1
+#else
 #include <xmmintrin.h>
+#endif
 
 #ifndef true
 #define true 1
@@ -57,9 +61,15 @@
  * takes one for each vertex's 1/w (fsrra on the SH-4). sqrtss gives the
  * same, correctly rounded, result. Platform/xbox/sh4zam_x86.c makes it
  * the port's sqrtf too. */
+#ifdef SHZ_ARM_NOSSE
+SHZ_FORCE_INLINE float shz_sqrtss_(float x) {
+    return __builtin_sqrtf(x);
+}
+#else
 SHZ_FORCE_INLINE float shz_sqrtss_(float x) {
     return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x)));
 }
+#endif
 
 #define SHZ_FSCA_RAD_FACTOR 10430.37835f
 

@@ -129,6 +129,10 @@ struct mallinfo mallinfo(void)
  * threads until the level drops again. Every user in the port is a debug
  * facility that is compiled out of this build (arch/irq.h). */
 
+#ifdef TARGET_ARM
+irq_mask_t irq_disable(void) { return 0; }
+void irq_restore(irq_mask_t v) { (void)v; }
+#else
 UCHAR __fastcall KfRaiseIrql(UCHAR NewIrql);
 VOID __fastcall KfLowerIrql(UCHAR NewIrql);
 #define XBOX_DISPATCH_LEVEL 2
@@ -142,6 +146,7 @@ void irq_restore(irq_mask_t v)
 {
     KfLowerIrql((UCHAR)v);
 }
+#endif
 
 void irq_scoped_cleanup(irq_mask_t *state)
 {

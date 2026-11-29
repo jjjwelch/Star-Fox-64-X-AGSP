@@ -17,6 +17,8 @@ float shz_xmtrx_[16] __attribute__((aligned(16))) = {
  * correctly rounded result. The game's collision, camera and homing code
  * and the audio take square roots throughout; the linker takes this
  * definition and never pulls libc's (its object defines nothing else). */
+#ifndef TARGET_ARM
 float sqrtf(float x) {
     return shz_sqrtss_(x);
 }
+#endif
