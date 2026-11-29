@@ -1949,6 +1949,8 @@ int pvr_init(const pvr_init_params_t *params)
         sRenderLines = 1080;
     sCullSwap = arm_cfg_int("cullswap", 0) ? 1 : 0;
     sTraceAt = arm_cfg_int("trace", 0);
+    dbglog(DBG_NOTICE, "settings: renderheight=%d edgemask=%d cullswap=%d (build of Nov 29, border test)\n", sRenderLines,
+           arm_cfg_int("edgemask", 0), sCullSwap);
     sFilterForce = arm_cfg_int("filter", -1);
 
     if (arm_video_open(&sWinW, &sWinH) != 0)
