@@ -27,18 +27,19 @@ COMMON = ["-std=gnu17", "-ffp-contract=off", "-fno-strict-aliasing", "-fwrapv", 
 
 def compile_command(src, obj, extra=()):
     cc = os.environ.get("SF64_CC")
-    if cc and "tcc" in os.path.basename(shlex.split(cc)[0]).lower():
+    ccv = [cc] if cc and os.path.isfile(cc) else (shlex.split(cc) if cc else [])
+    if ccv and "tcc" in os.path.basename(ccv[0]).lower():
         # TinyCC (the Windows converter's compiler): i386 ELF objects; its own headers
         # stand in for the C library's. TARGET_ARM keeps the game's headers off <xmmintrin.h>.
         td = os.environ["SF64_TCC_DIR"]
-        cmd = shlex.split(cc) + ["-nostdinc", "-B", td, "-I", os.path.join(td, "include"),
+        cmd = ccv + ["-nostdinc", "-B", td, "-I", os.path.join(td, "include"),
                                  "-I", os.path.join(td, "sysinc")]
         for p in xbconfig.INCLUDE_PATHS:
             cmd += ["-I", os.path.join(ROOT, p)]
         cmd += ["-DTARGET_ARM=1"] + ["-D" + d for d in xbconfig.DEFINES] + ["-w", "-c", src, "-o", obj]
         return cmd
     if cc:
-        cmd = shlex.split(cc)
+        cmd = ccv
     else:
         cmd = [sys.executable, "-m", "ziglang", "cc", "-target", "x86-linux-gnu"]
     for p in xbconfig.INCLUDE_PATHS:
