@@ -20,7 +20,7 @@ SWAP = {  # upstream Xbox file -> ARM replacement
     "Platform/xbox/xbox_main.c": "Platform/arm/arm_main.c",
 }
 ROM_DERIVED = ("src/dc/ast_radio.c", "src/audio/aica_sample_table.c")
-EXTRA = ["Platform/arm/winshim.c", "Platform/arm/arm_video.c"]
+EXTRA = ["Platform/arm/winshim.c", "Platform/arm/arm_video.c", "Platform/arm/drm_shim.c"]
 
 DEFS = ["TARGET_XBOX=1", "TARGET_ARM=1", "COMPILER_GCC", "NON_MATCHING=1", "AVOID_UB=1", "GBI_FLOATS",
         "VERSION_US=1", "_MIPS_SZLONG=32", "F3DEX_GBI", "LANGUAGE_C", "_LANGUAGE_C",
@@ -100,7 +100,7 @@ def main():
             sys.stdout.write(r0.stderr)
             sys.exit(1)
         c = ZIG + ["-o", exe] + objs + extra + [os.path.join(a.sdl, "libSDL2.a"),
-               "-Wl,--image-base=0x20000000", "-Wl,--wrap=fopen", "-L" + stub, "-l:libmali.so.1",
+               "-Wl,--image-base=0x20000000", "-Wl,--wrap=fopen", "-L" + stub, "-Wl,--no-as-needed", "-l:libmali.so.1",
                "-lm", "-lpthread", "-ldl", "-lrt"]
         return subprocess.run(c, capture_output=True, text=True)
 
