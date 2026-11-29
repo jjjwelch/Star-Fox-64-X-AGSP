@@ -31,7 +31,11 @@ typedef struct {
     { "cp" #n "index", offsetof(XboxSettings, cp[n].index), 0, 0, 100000 }
 
 static const Field sFields[] = {
+#ifdef TARGET_ARM
+    F(widescreen, 1, 0, 1),         /* on where the screen is 16:9; a 4:3 one has nothing to widen */
+#else
     F(widescreen, 0, 0, 1),
+#endif
     F(trSorted, 0, 0, 1),
     F(fps60, 0, 0, 1),
     F(frameTimes, 0, 0, 1),
