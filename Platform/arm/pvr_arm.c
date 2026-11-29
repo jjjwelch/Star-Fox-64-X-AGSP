@@ -1603,6 +1603,62 @@ static void select_target(const XbState *s)
 /* trace=N in sf64.ini: log every draw of frames N and N+1 (list, depth z range, depth test, blend, texture) */
 static int sTraceAt, sFrameNo, sTraceLines;
 
+static struct { GLuint tex; int w, h; } sDump[48];
+static int sDumpN;
+
+static void dump_textures(void)
+{
+    int i;
+    GLuint fbo = 0;
+
+    if (sDumpN == 0)
+        return;
+    glGenFramebuffers(1, &fbo);
+    for (i = 0; i < sDumpN; i++)
+    {
+        int w = sDump[i].w, h = sDump[i].h;
+        unsigned char *px;
+        char name[96];
+        FILE *f;
+
+        if (w <= 0 || h <= 0 || w > 1024 || h > 1024)
+            continue;
+        px = (unsigned char *)malloc((size_t)w * (size_t)h * 4u);
+        if (px == NULL)
+            continue;
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sDump[i].tex, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
+        {
+            int k;
+
+            glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            snprintf(name, sizeof(name), "texdump_%u_%dx%d.tga", (unsigned)sDump[i].tex, w, h);
+            f = fopen(name, "wb");
+            if (f != NULL)
+            {
+                unsigned char hd[18] = { 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, (unsigned char)w, (unsigned char)(w >> 8),
+                                         (unsigned char)h, (unsigned char)(h >> 8), 32, 8 };
+
+                fwrite(hd, 1, 18, f);
+                for (k = 0; k < w * h; k++)
+                {
+                    unsigned char bgra[4] = { px[k * 4 + 2], px[k * 4 + 1], px[k * 4], px[k * 4 + 3] };
+
+                    fwrite(bgra, 1, 4, f);
+                }
+                fclose(f);
+            }
+        }
+        free(px);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &fbo);
+    sTargetFboNow = 0xFFFFFFFFu;
+    sApplied = NULL;
+    sDumpN = 0;
+}
+
 static void trace_draw(const char *tag, const XbVert *v, uint32_t n, const XbState *s)
 {
     uint32_t i;
@@ -1618,6 +1674,21 @@ static void trace_draw(const char *tag, const XbVert *v, uint32_t n, const XbSta
         if (z > zmax) zmax = z;
     }
     sTraceLines++;
+    if (s->textured && sFrameNo == sTraceAt && sDumpN < 48 && s->tex != 0 && !s->linear)
+    {
+        int k, have = 0;
+
+        for (k = 0; k < sDumpN; k++)
+            if (sDump[k].tex == s->tex)
+                have = 1;
+        if (!have)
+        {
+            sDump[sDumpN].tex = s->tex;
+            sDump[sDumpN].w = (int)s->tex_w;
+            sDump[sDumpN].h = (int)s->tex_h;
+            sDumpN++;
+        }
+    }
     dbglog(DBG_NOTICE, "trace f%d %s n=%u z=%g..%g cmp=%u wr=%u blend=%u/%u tex=%u alpha=%u\n", sFrameNo, tag,
            (unsigned)n, zmin, zmax, s->depth_cmp & 7, s->depth_write, s->blend_src, s->blend_dst,
            s->textured ? s->tex : 0u, s->use_alpha);
@@ -1783,6 +1854,7 @@ int pvr_scene_finish(void)
     {
         present();
         arm_video_swap();
+        dump_textures();
         sFrameNo++;
         sTraceLines = 0;
         if (arm_quit_requested())
