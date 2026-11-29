@@ -198,6 +198,7 @@ static int sEvN;
 static int sEvScanned;
 static volatile int sQuit;
 static int sHomeDown;
+volatile uint64_t arm_pad_guide_ms;   /* last time a pad's Guide/PS button was seen down (kos_maple_arm.c) */
 static uint64_t sHomeSince;
 
 static uint64_t now_ms(void)
@@ -261,7 +262,8 @@ void arm_poll(void)
     SDL_Event e;
     int i;
     uint64_t t = now_ms();
-    int homeNow = sHomeDown;
+    static int evHome;
+    int homeNow;
 
     if (!sEvScanned)
         ev_scan();
@@ -281,9 +283,10 @@ void arm_poll(void)
 
             for (k = 0; k < cnt; k++)
                 if (ie[k].type == EV_KEY && (ie[k].code == KEY_HOME || ie[k].code == BTN_MODE))
-                    homeNow = ie[k].value ? 1 : 0;
+                    evHome = ie[k].value ? 1 : 0;
         }
     }
+    homeNow = evHome || (arm_pad_guide_ms && t - arm_pad_guide_ms < 150);
     if (homeNow && !sHomeDown)
         sHomeSince = t;
     sHomeDown = homeNow;

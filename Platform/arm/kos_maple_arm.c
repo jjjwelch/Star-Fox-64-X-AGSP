@@ -32,6 +32,17 @@
 #include <arch/timer.h>
 
 #include "xbox_settings.h"
+#include <time.h>
+#include <stdint.h>
+
+extern volatile uint64_t arm_pad_guide_ms;   /* arm_video.c: Home held on a pad quits the game */
+static uint64_t mono_ms(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
 #include "arm.h"
 
 #define PADS 4
@@ -393,6 +404,8 @@ static void read_src(const Src *s, Raw *r)
         r->start |= btn(g, SDL_CONTROLLER_BUTTON_START);
         r->select |= btn(g, SDL_CONTROLLER_BUTTON_BACK);
         r->guide |= btn(g, SDL_CONTROLLER_BUTTON_GUIDE);
+        if (r->guide)
+            arm_pad_guide_ms = mono_ms();
         r->du |= btn(g, SDL_CONTROLLER_BUTTON_DPAD_UP);
         r->dd |= btn(g, SDL_CONTROLLER_BUTTON_DPAD_DOWN);
         r->dl |= btn(g, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
@@ -430,6 +443,8 @@ static void read_src(const Src *s, Raw *r)
         r->select |= JB(6);
         r->start |= JB(7);
         r->guide |= JB(8);
+        if (r->guide)
+            arm_pad_guide_ms = mono_ms();
         if (nh > 0)
         {
             Uint8 h = SDL_JoystickGetHat(j, 0);
