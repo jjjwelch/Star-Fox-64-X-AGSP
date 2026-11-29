@@ -67,7 +67,7 @@ void xbox_maple_poll(void);
 /* the depth bands (see the top) */
 #define Z_FAR_MAX   1.2e-4f
 #define Z_SCENE_MAX 0.3f
-#define Z_2D_MAX    1024.0f
+#define Z_2D_MAX    16384.0f   /* the 2D paint-order z counts up per rectangle (the starfield alone is up to 1000), so it must not clamp */
 
 enum { ADDR_WRAP = 0, ADDR_MIRROR = 1, ADDR_CLAMP = 2 };
 
