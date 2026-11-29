@@ -1212,18 +1212,23 @@ static void decode_header(const uint32_t *w)
 
 /* ========================================================== the vertices */
 
+/* One continuous, increasing map of z (1/w) per vertex. (Choosing a band per triangle from its
+ * nearest vertex put a whole big near polygon, such as a wing or the hangar floor that reaches the
+ * camera, in front of everything else; that hid the pilots inside their canopies.)
+ * Knots: 0 -> 0, Z_FAR_MAX -> 0.1, Z_SCENE_MAX -> 0.9, then the 2D layers up to Z_2D_MAX -> 1.0. */
 static inline float depth_map(float z, int band)
 {
     float d;
 
+    (void)band;
     if (!(z > 0.0f))
         z = 0.0f;
-    if (band == 0)
+    if (z <= Z_FAR_MAX)
         d = z * (0.1f / Z_FAR_MAX);
-    else if (band == 1)
+    else if (z <= Z_SCENE_MAX)
         d = 0.1f + (z - Z_FAR_MAX) * (0.8f / (Z_SCENE_MAX - Z_FAR_MAX));
     else
-        d = 0.9f + (z > Z_2D_MAX ? Z_2D_MAX : z) * (0.1f / Z_2D_MAX);
+        d = 0.9f + (z > Z_2D_MAX ? Z_2D_MAX - Z_SCENE_MAX : z - Z_SCENE_MAX) * (0.1f / (Z_2D_MAX - Z_SCENE_MAX));
     return d < 0.0f ? 0.0f : d > 1.0f ? 1.0f : d;
 }
 
