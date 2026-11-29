@@ -9,7 +9,7 @@
  *
  * What differs:
  *  - The game's 640x480 picture is drawn into an off-screen RGBA FBO at
- *    "renderheight" lines (sf64.ini, default 360; 4:3 wide, or 16:9 with
+ *    "renderheight" lines (sf64.ini, default 480; 4:3 wide, or 16:9 with
  *    widescreen), and that is scaled to the window, with black bars, at the
  *    end of each frame.
  *  - Vertices are drawn in clip space (x*w, y*w, d*w, w = 1/z), so GL's
@@ -1942,7 +1942,7 @@ int pvr_init(const pvr_init_params_t *params)
         return -1;
     }
 
-    sRenderLines = arm_cfg_int("renderheight", 360);
+    sRenderLines = arm_cfg_int("renderheight", 480);
     if (sRenderLines < 120)
         sRenderLines = 120;
     if (sRenderLines > 1080)
