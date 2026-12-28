@@ -383,6 +383,7 @@ void Main_ThreadEntry(void* arg0) {
 #if defined(TARGET_ARM)
                 /* ARM: behind the clock -- this one goes without a picture (Platform/arm/arm_video.c) */
                 if (arm_step_late((gXboxDrawVIs > 0) ? gXboxDrawVIs : gVIsPerFrame)) {
+                    XboxPerf_WorkDone();
                     arm_pace((gXboxDrawVIs > 0) ? gXboxDrawVIs : gVIsPerFrame);
                     continue;
                 }

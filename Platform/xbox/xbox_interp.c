@@ -298,9 +298,35 @@ int XboxInterp_Draws(unsigned int busyUs, int draws) {
         n = 5;
     }
     /* the time it has is `draws` blanks of 16.68 ms; keep a little back */
+#if defined(TARGET_ARM)
+    /* ARM: where it keeps not fitting, longer and longer until the next try (two seconds, then four ... half a minute), so that the pace is even */
+    {
+        static s32 sMisses, sPause = 60, sGood;
+
+        if (draws > 1) {
+            if (busyUs > (u32) draws * 16200u) {
+                sGood = 0;
+                if (++sMisses >= 6) {
+                    sMisses = 0;
+                    sCooldown = sPause;
+                    sPause = (sPause < 900) ? sPause * 2 : 900;
+                }
+            } else {
+                if (sMisses > 0 && (sGood & 7) == 7) {
+                    sMisses--;
+                }
+                if (++sGood >= 600) {
+                    sGood = 0;
+                    sPause = 60;
+                }
+            }
+        }
+    }
+#else
     if ((draws > 1) && (busyUs > (u32) draws * 15800u)) {
         sCooldown = 60;
     }
+#endif
     if (sCooldown > 0) {
         sCooldown--;
         return 1;
