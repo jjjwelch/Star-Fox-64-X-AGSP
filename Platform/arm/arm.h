@@ -19,6 +19,7 @@ void arm_display_beat(double us);
 void arm_pace(int blanks);
 int arm_step_late(int blanks);
 /* this picture is drawn over the last one (gfx_arm.c) */
+void gfx_arm_open(void);
 void gfx_arm_over(uint8_t r, uint8_t g, uint8_t b, uint8_t share);
 
 /* input and quitting, once a frame from the render thread */

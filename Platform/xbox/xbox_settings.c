@@ -37,7 +37,11 @@ static const Field sFields[] = {
     F(widescreen, 0, 0, 1),
 #endif
     F(trSorted, 0, 0, 1),
+#ifdef TARGET_ARM
+    F(fps60, 1, 0, 1),              /* it goes back to 30 by itself where 60 does not fit */
+#else
     F(fps60, 0, 0, 1),
+#endif
     F(frameTimes, 0, 0, 1),
     F(hudWide, 1, 0, 1),
     F(radioWide, 0, 0, 1),

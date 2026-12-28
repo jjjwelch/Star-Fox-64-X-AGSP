@@ -57,7 +57,11 @@ static const MenuItem sItems[] = {
     BOOL("SHOW FRAME TIME", frameTimes),
     HEADER("CONTROLS"),
     BOOL("INVERT Y AXIS", invertY),
+#ifdef TARGET_ARM
+    BOOL("CHARGE ON L1", lToCharge),
+#else
     BOOL("CHARGE ON BLACK", lToCharge),
+#endif
     HEADER("AUDIO"),
     INT("MASTER VOLUME", masterVolume, 0, 100, 5),
     VOLUME("MUSIC VOLUME", AUDIO_TYPE_MUSIC),
@@ -80,7 +84,11 @@ static const MenuItem sItems[] = {
     BOOL("LEVEL SELECT", levelSelect),
     BOOL("LEVEL SELECT: NO BRIEFING", skipBriefing),
     BOOL("UNLOCK EXPERT MODE", forceExpert),
+#ifdef TARGET_ARM
+    BOOL("SFX JUKEBOX: R1", sfxJukebox),
+#else
     BOOL("SFX JUKEBOX: WHITE", sfxJukebox),
+#endif
     HEADER("ENHANCEMENTS"),
     BOOL("TEAM FACES IN COCKPITS", teamFaces),
     BOOL("RED ENEMY RADIO", enemyRedRadio),
@@ -98,7 +106,11 @@ static const MenuItem sItems[] = {
     BOOL("SECTOR Z MISSILE BUG", szMissileBug),
     HEADER("GAME"),
     ACTION("RETURN TO TITLE", act_title, NULL),
+#ifdef TARGET_ARM
+    ACTION("QUIT", act_dashboard, NULL),
+#else
     ACTION("QUIT TO DASHBOARD", act_dashboard, NULL),
+#endif
     ACTION("LEVEL CHECKPOINT", act_checkpoint, state_checkpoint),
 };
 

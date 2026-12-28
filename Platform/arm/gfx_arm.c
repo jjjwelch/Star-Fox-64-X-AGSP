@@ -519,7 +519,8 @@ void gfx_arm_over(uint8_t r, uint8_t g, uint8_t b, uint8_t share)
 
 static void on_resize(void) {}
 
-static void init(void)
+/* first of all (arm_main.c): the LOADING picture is up, and the shaders are built on the thread that draws, while the game loads its files */
+void gfx_arm_open(void)
 {
     if (gGpu.aux) return;
     gGpu.aux = malloc(GPU_MAX_VERTS * sizeof(GpuAux));
@@ -650,5 +651,5 @@ static void finish_render(void)
 
 struct GfxRenderingAPI gfx_pvr_api = {
     (void *)none, (void *)none, new_shader, lookup_shader, shader_info, new_texture, select_texture, upload_texture, set_sampler, set_depth_test, set_depth_mask,
-    (void *)none, set_tex_env, (void *)none, (void *)none, (void *)none, (void *)none, (void *)none, init, on_resize, start_frame, end_frame, finish_render,
+    (void *)none, set_tex_env, (void *)none, (void *)none, (void *)none, (void *)none, (void *)none, gfx_arm_open, on_resize, start_frame, end_frame, finish_render,
 };

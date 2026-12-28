@@ -568,7 +568,7 @@ void arm_pads_update(void)
 
 void xbox_maple_poll(void)
 {
-    /* the frame hook (pvr_arm.c) calls arm_poll, which reads the pads */
+    /* the frame hook (gfx_arm.c) calls arm_poll, which reads the pads */
 }
 
 void xbox_maple_rumble_pump(void)

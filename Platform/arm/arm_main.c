@@ -153,6 +153,7 @@ int main(int argc, char **argv)
 
         xbox_pvr_tr_sorted = gXboxCfg.trSorted;
     }
+    gfx_arm_open();
     dbglog(DBG_CRITICAL, "main: the game's main returned %d\n", sf64_main(1, gargv));
     arch_exit();
     return 0;

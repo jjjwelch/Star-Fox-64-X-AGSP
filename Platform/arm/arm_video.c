@@ -1,6 +1,5 @@
-/* arm_video.c -- the window, the GLES2 context, the ini file, the log and
- * the quit (Home held for a second) of the console build. SDL2 on KMS/DRM
- * with the Mali driver; everything else is Platform/arm/pvr_arm.c. */
+/* arm_video.c -- the ini file, the log, the display's beat and the game's pace, and the quit (Home held for a second) of the console build. The window
+ * is Platform/arm/arm_window.c, the renderer gfx_arm.c and gpu_draw_arm.c. */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
