@@ -1625,6 +1625,105 @@ static void __attribute__((noinline)) gfx_sp_vertex_no(uint8_t n_vertices, uint8
     }
 }
 
+#if defined(TARGET_ARM)
+/* ARM: vertices as the functions above make them (step1 to step3, and the unlit), each in one go, four numbers at a time.
+ * (Read as bytes: some of the segments' vertices are on 4-byte addresses, not the 8 their type promises.) */
+static inline __attribute__((always_inline)) void arm_vertices(int n, int at, const Vtx* in, const int lit, const int texgen) {
+    const float* m = &rsp.MP_matrix[0][0];
+    const float32x4_t m0 = vld1q_f32(m), m1 = vld1q_f32(m + 4), m2 = vld1q_f32(m + 8), m3 = vld1q_f32(m + 12);
+    const float32x4_t neg = { -ws_xneg, -1.0f, -1.0f, 0.0f }, pos = { ws_xpos, 1.0f, 1.0f, 0.0f };
+    static const uint32_t kNeg[4] = { 1, 4, 16, 0 }, kPos[4] = { 2, 8, 32, 0 };
+    const uint32x4_t bneg = vld1q_u32(kNeg), bpos = vld1q_u32(kPos);
+    const float32x2_t scale = vld1_f32(&rsp.texture_scaling_factor.s);
+    const int fog = (rsp.geometry_mode & G_FOG) != 0, linear = (rsp.geometry_mode & G_TEXTURE_GEN_LINEAR) != 0;
+    float32x4_t e0 = m0, e1 = m0, e2 = m0, l0 = m0, l1 = m0, l2 = m0, c0 = m0, c1 = m0, c2 = m0;
+    struct LoadedVertex* d = &rsp.loaded_vertices[at];
+    int i;
+
+#define ROW3(a) { (a)[0], (a)[1], (a)[2], 0.0f }
+    if (lit) {
+        const float32x4_t la = ROW3(COEFF_MTX[0]), lb = ROW3(COEFF_MTX[1]), lc = ROW3(COEFF_MTX[2]);
+        const float32x4_t ca = ROW3(COLOR_MTX[0]), cb = ROW3(COLOR_MTX[1]), cc = ROW3(COLOR_MTX[2]);
+
+        l0 = la; l1 = lb; l2 = lc; c0 = ca; c1 = cb; c2 = cc;
+        if (texgen) {
+            const float32x4_t ea = ROW3(ENV_MTX[0]), eb = ROW3(ENV_MTX[1]), ec = ROW3(ENV_MTX[2]);
+
+            e0 = ea; e1 = eb; e2 = ec;
+        }
+    }
+#undef ROW3
+    for (i = 0; i < n; i++, d++, in++) {
+        const float32x4_t ob = vcvtq_f32_s32(vmovl_s16(vreinterpret_s16_u8(vld1_u8((const uint8_t*) in))));
+        const float32x2_t lo = vget_low_f32(ob);
+        float32x4_t c = vmulq_lane_f32(m0, lo, 0);
+        float32x4_t w;
+        uint32x4_t out;
+        uint32x2_t bits;
+
+        __builtin_prefetch(in + 2);
+        c = vmlaq_lane_f32(c, m1, lo, 1);
+        c = vmlaq_lane_f32(c, m2, vget_high_f32(ob), 0);
+        c = vaddq_f32(c, m3);
+        vst1q_f32(&d->_x, c);
+        w = vdupq_lane_f32(vget_high_f32(c), 1);
+        out = vorrq_u32(vandq_u32(vcltq_f32(c, vmulq_f32(w, neg)), bneg), vandq_u32(vcgtq_f32(c, vmulq_f32(w, pos)), bpos));
+        out = vsetq_lane_u32(0, out, 3);
+        bits = vorr_u32(vget_low_u32(out), vget_high_u32(out));
+        bits = vorr_u32(bits, vdup_lane_u32(bits, 1));
+        clip_rej[at + i] = (uint8_t) (vget_lane_u32(bits, 0) | (d->_w < 0.0f ? 64 : 0) | (lit ? 128 : 0));
+        sc_gen_v[at + i] = 0;
+        d->fog = fog ? gfx_calc_fog(d->_z, d->_w) : 0;
+        if (!texgen) {
+            const float32x2_t tc = vcvt_f32_s32(vget_low_s32(vmovl_s16(vreinterpret_s16_u8(vld1_u8((const uint8_t*) in + 8)))));
+
+            vst1_f32(&d->u, vmul_n_f32(vmul_f32(tc, scale), recip64k));
+        }
+        if (lit) {
+            const float32x4_t nm = vcvtq_f32_s32(vmovl_s16(vget_low_s16(vmovl_s8(vext_s8(vreinterpret_s8_u8(vld1_u8((const uint8_t*) in + 8)), vdup_n_s8(0), 4)))));
+            const float32x2_t nl = vget_low_f32(nm), nh = vget_high_f32(nm);
+            float32x4_t t = vmulq_lane_f32(l0, nl, 0);
+            float32x2_t k;
+            uint32_t rgb[4];
+
+            t = vmlaq_lane_f32(t, l1, nl, 1);
+            t = vmlaq_lane_f32(t, l2, nh, 0);
+            k = vmax_f32(vget_low_f32(t), vdup_n_f32(0.0f));
+            t = vmulq_lane_f32(c0, k, 0);
+            t = vmlaq_lane_f32(t, c1, k, 1);
+            t = vaddq_f32(t, c2);
+            vst1q_u32(rgb, vcvtq_u32_f32(vminq_f32(t, vdupq_n_f32(255.0f))));
+            d->color.r = table256[rgb[0]];
+            d->color.g = table256[rgb[1]];
+            d->color.b = table256[rgb[2]];
+            d->color.a = in->n.a;
+            if (texgen) {
+                t = vmulq_lane_f32(e0, nl, 0);
+                t = vmlaq_lane_f32(t, e1, nl, 1);
+                t = vmlaq_lane_f32(t, e2, nh, 0);
+                k = vget_low_f32(t);
+                if (linear) {
+                    k = vset_lane_f32(shz_acosf(vget_lane_f32(k, 0)) * recip2pi, k, 0);
+                    k = vset_lane_f32(shz_acosf(vget_lane_f32(k, 1)) * recip2pi, k, 1);
+                } else {
+                    k = vmla_f32(vdup_n_f32(0.25f), k, vdup_n_f32(0.25f));
+                }
+                vst1_f32(&d->u, vmul_f32(k, scale));
+            }
+        } else {
+            d->color.r = table256[in->v.cn[0]];
+            d->color.g = table256[in->v.cn[1]];
+            d->color.b = table256[in->v.cn[2]];
+            d->color.a = in->v.cn[3];
+        }
+    }
+}
+
+static void __attribute__((noinline)) arm_vertices_unlit(int n, int at, const Vtx* in) { arm_vertices(n, at, in, 0, 0); }
+static void __attribute__((noinline)) arm_vertices_lit(int n, int at, const Vtx* in) { arm_vertices(n, at, in, 1, 0); }
+static void __attribute__((noinline)) arm_vertices_shiny(int n, int at, const Vtx* in) { arm_vertices(n, at, in, 1, 1); }
+#endif
+
 // y before x in the index number in the abi cmd that loads the lookats
 #define LOOKAT_Y_IDX 0
 #define LOOKAT_X_IDX 1
@@ -1647,6 +1746,10 @@ static void __attribute__((noinline)) GFX_HOT gfx_sp_vertex_impl(uint8_t n_verti
     shz_xmtrx_load_4x4(&rsp.MP_matrix);
 
     if (!(rsp.geometry_mode & G_LIGHTING)) {
+#if defined(TARGET_ARM)
+        arm_vertices_unlit(n_vertices, dest_index, SEGMENTED_TO_VIRTUAL(vertices));
+        return;
+#endif
         gfx_sp_vertex_no(n_vertices, dest_index, SEGMENTED_TO_VIRTUAL(vertices));
         return;
     }
@@ -1683,6 +1786,11 @@ static void __attribute__((noinline)) GFX_HOT gfx_sp_vertex_impl(uint8_t n_verti
             COLOR_MTX[2][2] = rsp.current_lights[rsp.current_num_lights - 1].col[2];
         }
 
+#if defined(TARGET_ARM)
+        if (rsp.geometry_mode & G_TEXTURE_GEN) arm_vertices_shiny(n_vertices, dest_index, SEGMENTED_TO_VIRTUAL(vertices));
+        else arm_vertices_lit(n_vertices, dest_index, SEGMENTED_TO_VIRTUAL(vertices));
+        return;
+#endif
         gfx_sp_vertex_light_step1(n_vertices, dest_index, SEGMENTED_TO_VIRTUAL(vertices));
 
         if (rsp.geometry_mode & G_TEXTURE_GEN) {
@@ -1992,6 +2100,9 @@ static struct ccp_s {
     // 2 = CONSTANT (no shade dependence at all: const_argb/const_oargb precomputed).
     uint8_t kind;
     float kc[3][3], ko[3][3], ka[2];
+#if defined(TARGET_ARM)
+    float arm_c[3][4], arm_o[3][4]; // kc with ka, and ko, by term: constant, shade, shade alpha
+#endif
     uint32_t const_argb, const_oargb;
 } ccp;
 
@@ -2081,6 +2192,13 @@ static void pvr_cc_specialise(void) {
         if (!aff_isconst(col[ch]) || !aff_isconst(oar[ch])) allconst = 0;
     }
     ccp.ka[0] = aout.c0; ccp.ka[1] = aout.c2;
+#if defined(TARGET_ARM)
+    for (int t = 0; t < 3; t++) {
+        for (int ch = 0; ch < 3; ch++) { ccp.arm_c[t][ch] = ccp.kc[ch][t]; ccp.arm_o[t][ch] = ccp.ko[ch][t]; }
+        ccp.arm_o[t][3] = 0.0f;
+    }
+    ccp.arm_c[0][3] = aout.c0; ccp.arm_c[1][3] = 0.0f; ccp.arm_c[2][3] = aout.c2;
+#endif
     if (allconst) {
         uint32_t c[3], o[3];
         for (int ch = 0; ch < 3; ch++) { c[ch] = (uint32_t) (cc_clamp01(col[ch].c0) * 255.0f); o[ch] = (uint32_t) (cc_clamp01(oar[ch].c0) * 255.0f); }
@@ -2162,6 +2280,30 @@ static inline void pvr_eval_combiner_fast(const struct RGBA* sh, uint32_t* out_a
     float sr = sh->r * r255, sg = sh->g * r255, sb = sh->b * r255, sa = sh->a * r255;
     if (ccp.kind == 1) {
         // Affine in shade (clamps proven no-ops at prepare; the final clamp only guards float noise).
+#if defined(TARGET_ARM)
+        // ARM: the three channels and alpha side by side (arm_k: pvr_cc_specialise)
+        {
+            const float32x4_t s4 = { sr, sg, sb, 0.0f }, k255 = vdupq_n_f32(255.0f), zero = vdupq_n_f32(0.0f), one = vdupq_n_f32(1.0f);
+            float32x4_t v = vmlaq_n_f32(vmlaq_f32(vld1q_f32(ccp.arm_c[0]), vld1q_f32(ccp.arm_c[1]), s4), vld1q_f32(ccp.arm_c[2]), sa);
+            uint8x8_t b;
+
+            v = vmulq_f32(vminq_f32(vmaxq_f32(v, zero), one), k255);
+            b = vmovn_u16(vcombine_u16(vmovn_u32(vcvtq_u32_f32(v)), vdup_n_u16(0)));
+            {
+                const uint32_t p = vget_lane_u32(vreinterpret_u32_u8(b), 0); // r g b a from the lowest byte
+                *out_argb = (p & 0xFF00FF00u) | (p >> 16 & 0xFFu) | (p & 0xFFu) << 16;
+            }
+            if (ccp.two_cycle || (!ccp.cct && !ccp.offset)) { *out_oargb = 0; return; }
+            v = vmlaq_n_f32(vmlaq_f32(vld1q_f32(ccp.arm_o[0]), vld1q_f32(ccp.arm_o[1]), s4), vld1q_f32(ccp.arm_o[2]), sa);
+            v = vmulq_f32(vminq_f32(vmaxq_f32(v, zero), one), k255);
+            b = vmovn_u16(vcombine_u16(vmovn_u32(vcvtq_u32_f32(v)), vdup_n_u16(0)));
+            {
+                const uint32_t p = vget_lane_u32(vreinterpret_u32_u8(b), 0);
+                *out_oargb = (p & 0xFF00u) | (p >> 16 & 0xFFu) | (p & 0xFFu) << 16;
+            }
+            return;
+        }
+#endif
         float sv[3] = { sr, sg, sb };
         uint32_t c[3], o[3];
         for (int ch = 0; ch < 3; ch++) {

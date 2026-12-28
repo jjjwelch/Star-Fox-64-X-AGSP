@@ -18,6 +18,7 @@ void T_Game_Update(void) {
         gXboxCfg.skipBriefing = 1;
         if (c && l < XBOX_CP_LEVELS) { XboxCheckpoint* k = &gXboxCfg.cp[l]; sscanf(c, "%d,%d,%d", &k->ground, &k->progress, &k->index); k->set = 1; }
         gCurrentLevel = gNextLevel = l; gNextLevelPhase = env("SB_PHASE", 0); gNextGameState = env("SB_STATE", GSTATE_PLAY);
+        if (gNextGameState == GSTATE_ENDING) { extern void Play_SetupStarfield(void); Play_SetupStarfield(); }
         gGameState = GSTATE_MAP; gLastGameState = GSTATE_MAP;
         for (i = 0; i < 4; i++) { gShieldAlpha[i] = 0; gLifeCount[i] = 2; }
     }

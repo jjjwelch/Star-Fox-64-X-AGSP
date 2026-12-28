@@ -998,7 +998,11 @@ void Option_MainMenu_Update(void) {
             break;
 
         case 11:
+#if defined(TARGET_ARM)
+            gBlurAlpha = 16; // ARM: the N64's own; the last picture stays as it does there (gfx_arm_over)
+#else
             gBlurAlpha = 64;//128;//16;
+#endif
             D_menu_801B9178 = 3;
             sOptionCardList[sMainMenuCursor].frame.xScale -= 0.01f;
             sOptionCardList[sMainMenuCursor].frame.yScale -= 0.01f;
@@ -1231,7 +1235,11 @@ void Option_Versus_Update(void) {
             break;
 
         case 11:
+#if defined(TARGET_ARM)
+            gBlurAlpha = 16; // ARM: the N64's own; the last picture stays as it does there (gfx_arm_over)
+#else
             gBlurAlpha = 32;//64;//128;//16;
+#endif
             D_menu_801B9178 = 5;
             sOptionVSCardList[sVsMenuCursor].frame.xScale -= 0.01f;
             sOptionVSCardList[sVsMenuCursor].frame.yScale -= 0.01f;

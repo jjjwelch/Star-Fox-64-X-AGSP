@@ -2010,7 +2010,11 @@ void Andross_AndAndross_Update(AndAndross* this) {
     this->fwork[14] = this->fwork[15] = 0.0f;
 
     if (this->state >= 2) {
+#if defined(TARGET_ARM)
+        gBlurAlpha = 128; // ARM: the N64's own; the last picture stays as it does there (gfx_arm_over)
+#else
         gBlurAlpha = 104;//128;
+#endif
     }
 
     for (i = 0; i < 4; i++) {

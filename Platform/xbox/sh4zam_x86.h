@@ -198,6 +198,20 @@ extern float shz_xmtrx_[16];
 #define SHZ_X shz_xmtrx_
 
 /* out = XMTRX * v */
+#if defined(TARGET_ARM)
+#include <arm_neon.h>
+/* the same sums in the same order, four at a time */
+SHZ_FORCE_INLINE void shz_ftrv_(const float v[4], float out[4]) {
+    const float32x4_t a = vld1q_f32(v);
+    const float32x2_t lo = vget_low_f32(a), hi = vget_high_f32(a);
+    float32x4_t r = vmulq_lane_f32(vld1q_f32(&SHZ_X[0]), lo, 0);
+
+    r = vmlaq_lane_f32(r, vld1q_f32(&SHZ_X[4]), lo, 1);
+    r = vmlaq_lane_f32(r, vld1q_f32(&SHZ_X[8]), hi, 0);
+    r = vmlaq_lane_f32(r, vld1q_f32(&SHZ_X[12]), hi, 1);
+    vst1q_f32(out, r);
+}
+#else
 SHZ_FORCE_INLINE void shz_ftrv_(const float v[4], float out[4]) {
     const float x = v[0], y = v[1], z = v[2], w = v[3];
     out[0] = SHZ_X[0] * x + SHZ_X[4] * y + SHZ_X[8] * z + SHZ_X[12] * w;
@@ -205,6 +219,7 @@ SHZ_FORCE_INLINE void shz_ftrv_(const float v[4], float out[4]) {
     out[2] = SHZ_X[2] * x + SHZ_X[6] * y + SHZ_X[10] * z + SHZ_X[14] * w;
     out[3] = SHZ_X[3] * x + SHZ_X[7] * y + SHZ_X[11] * z + SHZ_X[15] * w;
 }
+#endif
 
 /* XMTRX = XMTRX * M, M column-major */
 SHZ_FORCE_INLINE void shz_xmtrx_mul_(const float m[16]) {
