@@ -53,6 +53,10 @@
 
 #include <kos.h>
 #include "sh4zam.h"
+#if defined(TARGET_ARM)
+#include "gpu_arm.h" // ARM: the console's renderer
+void gfx_arm_quad(const pvr_vertex_t* q, float z);
+#endif
 
 // Pack 8-bit R,G,B,A into a PVR ARGB8888 word (a<<24 | r<<16 | g<<8 | b). (KOS's PVR_PACK_COLOR
 // takes normalized floats and would just re-multiply our byte values, so keep the byte version.)
@@ -348,6 +352,9 @@ static void gfx_recompute_screen_map(void) {
     sm_xbias  = vpf_x + vw * 0.5f;
     sm_yscale = -(vh * 0.5f);
     sm_ybias  = fb_h - vpf_y - vh * 0.5f;
+#if defined(TARGET_ARM)
+    gpu_viewport(sm_xscale, sm_xbias, sm_yscale, sm_ybias);
+#endif
 }
 
 // ---- Software scissor state (split-screen pane clip; mk64-dc's HW-validated scheme) -----------
@@ -514,9 +521,11 @@ extern void pvr_emit_op_header_slow(void);
 #if defined(TARGET_XBOX)
 /* XBOX: no store queues; the blocks go to the emulated TA through KOS's
  * sq_fast_cpy (Platform/xbox/pvr_xbox.c), the routine this inlines. */
+#if !defined(TARGET_ARM)
 static inline void pvr_sq_ship(void *dst, const void *src, size_t n) {
     sq_fast_cpy(dst, src, n);
 }
+#endif
 #else
 static inline void pvr_sq_ship(void *dst, const void *src, size_t n) {
     void *t;
@@ -544,10 +553,12 @@ static inline void pvr_sq_ship(void *dst, const void *src, size_t n) {
         : "fr0", "fr1", "fr2", "fr3", "fr4", "fr5", "fr6", "fr7", "memory", "t");
 }
 #endif /* XBOX: !TARGET_XBOX */
+#if !defined(TARGET_ARM)
 static inline void pvr_submit_op_inline(const pvr_vertex_t *tris, size_t n) {
     if (gfx_pvr_op_dirty) pvr_emit_op_header_slow();
     pvr_sq_ship(SQ_MASK_DEST(PVR_TA_INPUT), tris, n);
 }
+#endif
 
 // N64 fog mul/offset (G_MW_FOG), sign-extended; the direct per-vertex coefficient in gfx_calc_fog.
 static int16_t pvr_fog_mul = 0, pvr_fog_ofs = 0;
@@ -680,8 +691,17 @@ static uint8_t pvr_tex_invert_mask = 0;   // set per draw in gfx_sp_tri1 before 
 static struct { uint32_t stamp, argb, oargb; } cc_cache[MAX_VERTICES + 2];
 static uint32_t cc_state_stamp = 1;
 static uint32_t cc_last_key[6];
+#if defined(TARGET_ARM)
+static uint16_t bake_n[MAX_VERTICES + 2]; /* ARM: the loaded vertex's number in the picture (arm_vertex) ... */
+static uint32_t bake_of[MAX_VERTICES + 2], bake_gen = 1; /* ... for this state */
+#endif
 static inline void cc_cache_invalidate(int first, int n) {
-    for (int i = 0; i < n && first + i < MAX_VERTICES + 2; i++) cc_cache[first + i].stamp = 0;
+    for (int i = 0; i < n && first + i < MAX_VERTICES + 2; i++) {
+        cc_cache[first + i].stamp = 0;
+#if defined(TARGET_ARM)
+        bake_of[first + i] = 0;
+#endif
+    }
 }
 static inline uint32_t pack_key(uint32_t a, uint8_t pal) {
     uint32_t key = 0;
@@ -2691,6 +2711,114 @@ static void __attribute__((noinline)) gfx_tri_state_setup(void) {
     ts.texenv = texenv;
 }
 
+#if defined(TARGET_ARM)
+/* ARM: a triangle for the console's renderer (Platform/arm/gpu_arm.h). A loaded vertex is written into the picture once for the state it is drawn with
+ * (bake_n, while bake_of is this state's bake_gen) and its triangles name it by number; nothing is divided, since the picture takes clip space.
+ * What is drawn over and under what is the Dreamcast port's, as in gfx_sp_tri1_impl below. */
+static inline __attribute__((always_inline)) unsigned arm_vertex(const struct LoadedVertex* v, int vi, float zw, int keep) {
+    uint32_t argb, oargb;
+    unsigned n;
+
+    if (vi >= 0 && !ts.cc_nocache) {
+        if (cc_cache[vi].stamp != cc_state_stamp) {
+            pvr_eval_combiner_fast(&v->color, &cc_cache[vi].argb, &cc_cache[vi].oargb);
+            cc_cache[vi].stamp = cc_state_stamp;
+        }
+        argb = cc_cache[vi].argb;
+        oargb = cc_cache[vi].oargb;
+    } else {
+        pvr_eval_combiner_fast(&v->color, &argb, &oargb);
+    }
+    n = gpu_vertex(v->_x, v->_y, v->_w, zw, (v->u - ts.uls) * ts.recip_tex_width, (v->v - ts.ult) * ts.recip_tex_height, argb,
+                   oargb | (uint32_t) v->fog << 24);
+    if (keep) { bake_n[vi] = (uint16_t) n; bake_of[vi] = bake_gen; }
+    return n;
+}
+
+/* the depth of a vertex times its w, by the kind of layer */
+enum { ARM_Z_SCENE, ARM_Z_DECAL, ARM_Z_ORTHO, ARM_Z_FLAT };
+static inline __attribute__((always_inline)) float arm_zw(const struct LoadedVertex* v, int kind, float z) {
+    return kind == ARM_Z_SCENE ? 1.0f : kind == ARM_Z_DECAL ? PVR_DECAL_ZBIAS : kind == ARM_Z_ORTHO ? v->_w - v->_z : z * v->_w;
+}
+
+static void __attribute__((noinline)) GFX_HOT gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx) {
+    struct LoadedVertex* v1 = &rsp.loaded_vertices[vtx3_idx];
+    struct LoadedVertex* v2 = &rsp.loaded_vertices[vtx2_idx];
+    struct LoadedVertex* v3 = &rsp.loaded_vertices[vtx1_idx];
+    const uint8_t c0 = clip_rej[vtx3_idx], c1 = clip_rej[vtx2_idx], c2 = clip_rej[vtx1_idx];
+    const uint32_t cull = rsp.geometry_mode & G_CULL_BOTH;
+    int kind, depth_test, overlay;
+    float z = 0.0f;
+
+    if (c0 & c1 & c2 & 0x3f) return;
+    if (cull != 0 && cull != G_CULL_BOTH) {
+        /* which way round it is on the screen: the sign of the three corners' determinant, taken from its edges */
+        const float ax = v1->_x - v2->_x, ay = v1->_y - v2->_y, aw = v1->_w - v2->_w;
+        const float bx = v3->_x - v2->_x, by = v3->_y - v2->_y, bw = v3->_w - v2->_w;
+        const float side = v2->_x * (ay * bw - aw * by) + v2->_y * (aw * bx - ax * bw) + v2->_w * (ax * by - ay * bx);
+
+        if (cull == G_CULL_FRONT ? side >= 0.0f : side <= 0.0f) return;
+    }
+    if (tri_setup_gen != rdp_state_gen) {
+        gfx_tri_state_setup();
+        tri_setup_gen = rdp_state_gen;
+        bake_gen++;
+    }
+    quad_setup_valid = 0;
+    if (gGpu.dirty || gGpu.m == NULL) { gpu_material(); bake_gen++; }
+    depth_test = ts.depth_test;
+    overlay = (!depth_test && (proj_is_ortho || !prev_frame_had_persp || has_done_3d) && (proj_is_ortho || pvr_cur_kind != 0)) || force_paint_overlay;
+    if (overlay) {
+        screen_2d_z += 0.005f;
+        z = screen_2d_z;
+        kind = ARM_Z_FLAT;
+    } else if (depth_test) {
+        kind = proj_is_ortho ? ARM_Z_ORTHO : ts.zmode_decal ? ARM_Z_DECAL : ARM_Z_SCENE;
+    } else if (pvr_cur_kind == 0) {
+        kind = ARM_Z_SCENE;
+    } else {
+        z = backdrop_far_z;
+        if (backdrop_far_z < PVR_Z_BACKDROP_MAX) backdrop_far_z += 0.0000002f;
+        kind = ARM_Z_FLAT;
+    }
+    if (__builtin_expect(sc_is_fullscreen && !((c0 | c1 | c2) & 0x10), 1)) {
+        unsigned a, b, c;
+
+        if (kind != ARM_Z_FLAT) {
+#define ARM_CORNER(v, i) (bake_of[i] == bake_gen ? bake_n[i] : arm_vertex(v, i, arm_zw(v, kind, 0.0f), 1))
+            a = ARM_CORNER(v1, vtx3_idx);
+            b = ARM_CORNER(v2, vtx2_idx);
+            c = ARM_CORNER(v3, vtx1_idx);
+        } else {
+            a = arm_vertex(v1, vtx3_idx, z * v1->_w, 0);
+            b = arm_vertex(v2, vtx2_idx, z * v2->_w, 0);
+            c = arm_vertex(v3, vtx1_idx, z * v3->_w, 0);
+        }
+        gpu_tri(a, b, c);
+    } else {
+        static struct LoadedVertex* fan[6][3];
+        const int n = sc_is_fullscreen ? sm_near_clip_fan(v1, v2, v3, fan) : gfx_scissor_classify_fan(v1, v2, v3, vtx3_idx, vtx2_idx, vtx1_idx, fan);
+        int i, k;
+
+        for (i = 0; i < n; i++) {
+            unsigned o[3];
+
+            for (k = 0; k < 3; k++) {
+                const int vi = (int) (fan[i][k] - rsp.loaded_vertices);
+
+                o[k] = arm_vertex(fan[i][k], vi >= 0 && vi < MAX_VERTICES + 2 ? vi : -1, arm_zw(fan[i][k], kind, z), 0);
+            }
+            gpu_tri(o[0], o[1], o[2]);
+        }
+        if (n == 0) return;
+    }
+    if (!proj_is_ortho) {
+        if (depth_test) has_done_3d_pending = 1;
+        has_drawn_persp_tri = 1;
+        cur_frame_persp = 1;
+    }
+}
+#else
 static void __attribute__((noinline)) gfx_sp_tri1_impl(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx);
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx) {
 #if GFX_PROF
@@ -2890,6 +3018,7 @@ static void __attribute__((noinline)) GFX_HOT gfx_sp_tri1_impl(uint8_t vtx1_idx,
     // perspective matrix without using it doesn't arm the backdrop gates next frame.
     if (!proj_is_ortho) { has_drawn_persp_tri = 1; cur_frame_persp = 1; }
 }
+#endif /* ARM: !TARGET_ARM */
 
 extern int gfx_pvr_bound_texture_opaque(void);   // 1 iff the bound texture has no transparent texels
 
@@ -3174,7 +3303,11 @@ static void __attribute__((noinline)) gfx_sp_quad_2d(uint8_t vtx1_idx, uint8_t v
         }
     }
 
+#if defined(TARGET_ARM)
+    gfx_arm_quad(rsp.loaded_vertices_2D, rsp.loaded_vertices_2D[0].z);
+#else
     gfx_rapi->draw_triangles_2d((void*) rsp.loaded_vertices_2D, 4, use_texture);
+#endif
 }
 
 static void gfx_sp_geometry_mode(uint32_t clear, uint32_t set) {
@@ -4175,7 +4308,11 @@ static int __attribute__((noinline)) GFX_HOT gfx_dp_fill_rectangle_fast(int32_t 
     }
     if (pvr_cur_kind != 0) { gfx_pvr_set_blend(0); pvr_cur_kind = 0; }
     PROF_ADD(gfx_pvr_prof_op, 4);
+#if defined(TARGET_ARM)
+    gfx_arm_quad(q, rz);
+#else
     pvr_submit_op_inline(q, 4);
+#endif
     return 1;
 }
 

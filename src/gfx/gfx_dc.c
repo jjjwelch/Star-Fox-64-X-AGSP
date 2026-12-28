@@ -7,6 +7,9 @@
 #include "xbox_settings.h" // XBOX: the frame-time readout
 #endif
 #include <string.h>
+#if defined(TARGET_ARM)
+#include "arm.h"
+#endif
 #include <dc/video.h>
 #include <assert.h>
 
@@ -138,6 +141,11 @@ static void gfx_dc_swap_buffers_end(void) {
 
 #if defined(TARGET_XBOX)
     XboxPerf_WorkDone(); // XBOX: the frame's work ends here, the wait begins
+#endif
+#if defined(TARGET_ARM)
+    // ARM: the steps' own clock, which a slow one is made up on (Platform/arm/arm_video.c)
+    arm_pace((gXboxDrawVIs > 0) ? gXboxDrawVIs : gVIsPerFrame);
+    return;
 #endif
 #if defined(TARGET_XBOX)
     // XBOX: 60 fps -- a logic frame drawn more than once waits one blank a draw (sys_main.c)

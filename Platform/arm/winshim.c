@@ -753,14 +753,14 @@ DWORD XCreateSaveGame(const char *root, const wchar_t *name, DWORD disp, DWORD f
     return ERROR_SUCCESS;
 }
 
-extern void arm_log_flush_exit(void);
+extern void arm_exit_now(void);
 
 /* arch_exit: the game is leaving; there is no dashboard to go back to */
 void XLaunchNewImage(const char *a, void *b)
 {
     (void)a;
     (void)b;
-    arm_log_flush_exit();
+    arm_exit_now();
 }
 
 /* the game fopens "D:/data/..." (src/sys/sys_main.c) */
@@ -826,9 +826,4 @@ BOOL MoveFileA(const char *from, const char *to)
 int _stricmp(const char *a, const char *b)
 {
     return strcasecmp(a, b);
-}
-
-void D3DDevice_BlockUntilVerticalBlank(void)
-{
-    usleep(16000);
 }

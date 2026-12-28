@@ -186,6 +186,18 @@ void Game_InitMasterDL(Gfx** dList) {
     //                   SCREEN_HEIGHT - SCREEN_MARGIN - 1);
     gDPSetColorImage((*dList)++, G_IM_FMT_RGBA, G_IM_SIZ_16b, SCREEN_WIDTH, gFrameBuffer);
 
+#if defined(TARGET_ARM)
+    /* ARM: as the N64 does it -- the last picture stays, and the background's colour goes over it, gBlurAlpha of it (Platform/arm/gfx_arm.c) */
+    {
+        extern void gfx_arm_over(uint8_t r, uint8_t g, uint8_t b, uint8_t share);
+
+        gfx_arm_over((gBgColor >> 11 & 31) << 3, (gBgColor >> 6 & 31) << 3, (gBgColor >> 1 & 31) << 3, gBlurAlpha);
+        if (gBlurAlpha < 255) {
+            gDPSetColorDither((*dList)++, G_CD_MAGICSQ);
+            return;
+        }
+    }
+#endif
     // when we have captured a frame, but we arent doing blur anymore
     // tell it not to do anything with it
     if (last_frame_cap && gBlurAlpha == 255) {

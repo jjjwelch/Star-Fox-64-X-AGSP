@@ -1,3 +1,6 @@
+#if defined(TARGET_ARM)
+#include "arm.h"
+#endif
 #include "n64sys.h"
 #include "sf64audio_external.h"
 #if defined(TARGET_XBOX)
@@ -377,6 +380,13 @@ void Main_ThreadEntry(void* arg0) {
                 XboxInterp_SetStep(k, n);
                 gXboxDrawVIs = (n == 1) ? 0 : ((k < n) ? 1 : (gVIsPerFrame - (n - 1)));
                 XboxPerf_DrawBegin();
+#if defined(TARGET_ARM)
+                /* ARM: behind the clock -- this one goes without a picture (Platform/arm/arm_video.c) */
+                if (arm_step_late((gXboxDrawVIs > 0) ? gXboxDrawVIs : gVIsPerFrame)) {
+                    arm_pace((gXboxDrawVIs > 0) ? gXboxDrawVIs : gVIsPerFrame);
+                    continue;
+                }
+#endif
                 Graphics_SetTask();
                 gfx_end_frame();
             }

@@ -22,6 +22,7 @@
 
 #include "xbox_settings.h"
 #include "arm.h"
+#include "arm_window.h"
 
 int sf64_main(int argc, char **argv);
 void xbox_fpu_setup(void);
@@ -118,6 +119,8 @@ int main(int argc, char **argv)
     ssize_t k;
     struct sigaction sa;
 
+    if (argc > 1 && strcmp(argv[1], "--hold-screen") == 0)
+        return arm_hold_screen(argc, argv);
     /* run from the game's own folder: data/, save/, sf64.ini are there */
     k = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
     if (k > 0)

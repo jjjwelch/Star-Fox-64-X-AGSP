@@ -14,13 +14,14 @@ TARGET = "arm-linux-gnueabihf.2.29"
 ZIG = [sys.executable, "-m", "ziglang", "cc", "-target", TARGET, "-mcpu=cortex_a7"]
 
 SWAP = {  # upstream Xbox file -> ARM replacement
-    "Platform/xbox/pvr_xbox.c": "Platform/arm/pvr_arm.c",
+    "Platform/xbox/pvr_xbox.c": "Platform/arm/gpu_draw_arm.c",
+    "src/gfx/gfx_pvr.c": "Platform/arm/gfx_arm.c",
     "Platform/xbox/kos_maple_xbox.c": "Platform/arm/kos_maple_arm.c",
     "Platform/xbox/aica/aica_mixer_xbox.c": "Platform/arm/aica_mixer_arm.c",
     "Platform/xbox/xbox_main.c": "Platform/arm/arm_main.c",
 }
 ROM_DERIVED = ("src/dc/ast_radio.c", "src/audio/aica_sample_table.c")
-EXTRA = ["Platform/arm/winshim.c", "Platform/arm/arm_video.c", "Platform/arm/drm_shim.c"]
+EXTRA = ["Platform/arm/winshim.c", "Platform/arm/arm_video.c", "Platform/arm/arm_window.c", "Platform/arm/gl_shim.c", "Platform/arm/drm_shim.c"]
 
 DEFS = ["TARGET_XBOX=1", "TARGET_ARM=1", "COMPILER_GCC", "NON_MATCHING=1", "AVOID_UB=1", "GBI_FLOATS",
         "VERSION_US=1", "_MIPS_SZLONG=32", "F3DEX_GBI", "LANGUAGE_C", "_LANGUAGE_C",
@@ -55,7 +56,7 @@ def main():
     a = ap.parse_args()
     obj = os.path.join(a.out, "obj")
     os.makedirs(obj, exist_ok=True)
-    inc = ["Platform/xbox", "include", ".", "src/audio", a.sdl, "Platform/arm", "Platform/arm/gl"]
+    inc = ["Platform/xbox", "include", ".", "src/audio", "src/gfx", a.sdl, "Platform/arm", "Platform/arm/gl"]
     base = ZIG + CFLAGS + ["-D" + d for d in DEFS] + ["-I" + os.path.join(ROOT, i) if not os.path.isabs(i) else "-I" + i for i in inc]
     base += ["-include", os.path.join(ROOT, "Platform/arm/pre.h")]
     srcs = sources()

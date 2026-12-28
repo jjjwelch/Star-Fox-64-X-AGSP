@@ -10,6 +10,9 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <errno.h>
+#include <math.h>
+#include <pthread.h>
 #include <time.h>
 #include <sys/ioctl.h>
 #include <linux/input.h>
@@ -17,6 +20,7 @@
 #include <SDL2/SDL.h>
 
 #include "arm.h"
+#include "arm_window.h"
 #include <kos/dbglog.h>
 
 /* ------------------------------------------------------------------ ini */
@@ -101,94 +105,96 @@ void arm_log_write(const char *s)
     fflush(sLog);
 }
 
-/* ---------------------------------------------------------------- video */
-
-static SDL_Window *sWin;
-static SDL_GLContext sCtx;
-static int sSwapInt;
-
-void *arm_gl_proc(const char *name)
+void arm_log(const char *fmt, ...)
 {
-    void *p = SDL_GL_GetProcAddress(name);
+    char s[512];
+    va_list ap;
 
-    if (p == NULL)
-        p = dlsym(RTLD_DEFAULT, name);
-    return p;
+    va_start(ap, fmt);
+    vsnprintf(s, sizeof(s), fmt, ap);
+    va_end(ap);
+    dbglog(DBG_NOTICE, "%s", s);
 }
 
-int arm_video_swap_interval(void)
+/* -------------------------------------------------- the display's beat
+ * The game counts vertical blanks: its steps last two of them (three or more in places) and its music is stepped by them. Its blanks come from the
+ * clock, moved a little at a time into step with the display's own (the times the thread that draws is let go after showing a picture): steps and
+ * pictures then keep in step too, and neither depends on how long a picture takes. */
+#define BEAT 16666.667
+static volatile double sBeatAt;
+static volatile uint32_t sBeats;
+static pthread_mutex_t sBeatMu = PTHREAD_MUTEX_INITIALIZER;
+
+static double now_us(void)
 {
-    return sSwapInt;
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
 }
 
-int arm_video_open(int *w, int *h)
+void arm_display_beat(double us)
 {
-    SDL_DisplayMode dm;
-    char line[160];
-
-    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
-    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0)
-    {
-        snprintf(line, sizeof(line), "video: SDL_Init failed: %s\n", SDL_GetError());
-        arm_log_write(line);
-        return -1;
-    }
-    if (SDL_GL_LoadLibrary("libmali.so.1") != 0)
-        SDL_GL_LoadLibrary(NULL);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-    SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-    if (SDL_GetDesktopDisplayMode(0, &dm) != 0)
-    {
-        dm.w = 1280;
-        dm.h = 720;
-    }
-    sWin = SDL_CreateWindow("Star Fox 64", 0, 0, dm.w, dm.h,
-                            SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_SHOWN);
-    if (sWin == NULL)
-    {
-        snprintf(line, sizeof(line), "video: window failed: %s\n", SDL_GetError());
-        arm_log_write(line);
-        return -1;
-    }
-    sCtx = SDL_GL_CreateContext(sWin);
-    if (sCtx == NULL)
-    {
-        snprintf(line, sizeof(line), "video: GL context failed: %s\n", SDL_GetError());
-        arm_log_write(line);
-        return -1;
-    }
-    {
-        int r, g, b, a, d;
-
-        SDL_GL_GetAttribute(SDL_GL_RED_SIZE, &r);
-        SDL_GL_GetAttribute(SDL_GL_GREEN_SIZE, &g);
-        SDL_GL_GetAttribute(SDL_GL_BLUE_SIZE, &b);
-        SDL_GL_GetAttribute(SDL_GL_ALPHA_SIZE, &a);
-        SDL_GL_GetAttribute(SDL_GL_DEPTH_SIZE, &d);
-        snprintf(line, sizeof(line), "video: surface R%d G%d B%d A%d depth %d\n", r, g, b, a, d);
-        arm_log_write(line);
-    }
-    sSwapInt = arm_cfg_int("vsync", 1) ? 1 : 0;
-    if (SDL_GL_SetSwapInterval(sSwapInt) != 0)
-        sSwapInt = 0;
-    snprintf(line, sizeof(line), "video: swap interval %d: ok (now %d)\n", arm_cfg_int("vsync", 1),
-             SDL_GL_GetSwapInterval());
-    arm_log_write(line);
-    SDL_ShowCursor(SDL_DISABLE);
-    SDL_GL_GetDrawableSize(sWin, w, h);
-    return 0;
+    pthread_mutex_lock(&sBeatMu);
+    sBeatAt = us;
+    sBeats++;
+    pthread_mutex_unlock(&sBeatMu);
 }
 
-void arm_video_swap(void)
+/* kos_extra_xbox.c's vertical-blank thread sleeps here between two of them */
+void D3DDevice_BlockUntilVerticalBlank(void)
 {
-    SDL_GL_SwapWindow(sWin);
+    static double next;
+    static uint32_t seen;
+    double now = now_us(), at = 0;
+    struct timespec ts;
+
+    if (next == 0 || now - next > 200000.0) next = now;
+    next += BEAT;
+    pthread_mutex_lock(&sBeatMu);
+    if (sBeats != seen) { seen = sBeats; at = sBeatAt + 1500.0; }       /* a little after the display's */
+    pthread_mutex_unlock(&sBeatMu);
+    if (at > 0)
+    {
+        double e = fmod(at - next, BEAT);
+
+        if (e > BEAT / 2) e -= BEAT;
+        if (e < -BEAT / 2) e += BEAT;
+        e *= 0.05;
+        next += e > 200.0 ? 200.0 : e < -200.0 ? -200.0 : e;
+    }
+    ts.tv_sec = (time_t)(next / 1e6);
+    ts.tv_nsec = (long)((next - (double)ts.tv_sec * 1e6) * 1e3);
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
+}
+
+/* ------------------------------------------------------- the game's pace
+ * A step that took too long is made up for: the next ones start at once, and where a step's time is over before its picture is begun, it goes without
+ * one (never two in a row; sf64.ini keepspeed=0: every step is drawn, and the game slows down). */
+extern volatile uint64_t vblticker;
+extern int genwait_wait(void *obj, const char *mesg, int timeout, void (*callback)(void *));
+unsigned gArmSkipped, gArmLate;
+static uint64_t sStepEnd;
+
+void arm_pace(int blanks)
+{
+    const uint64_t now = vblticker;
+
+    sStepEnd += (uint64_t)blanks;
+    if (now > sStepEnd) gArmLate++;
+    if (now > sStepEnd + 8 || !arm_cfg_int("keepspeed", 1)) { if (now > sStepEnd) sStepEnd = now; }     /* too far behind (a scene was loaded): start again from here */
+    while (vblticker < sStepEnd) genwait_wait((void *)&vblticker, NULL, 20, NULL);
+}
+
+int arm_step_late(int blanks)
+{
+    static int skipped;
+    const uint64_t now = vblticker;
+
+    if (skipped || now < sStepEnd + (uint64_t)blanks || now > sStepEnd + 8 || !arm_cfg_int("keepspeed", 1)) { skipped = 0; return 0; }
+    skipped = 1;
+    gArmSkipped++;
+    return 1;
 }
 
 /* ------------------------------------------------- home: the way out */
@@ -202,13 +208,7 @@ static int sHomeDown;
 volatile uint64_t arm_pad_guide_ms;   /* last time a pad's Guide/PS button was seen down (kos_maple_arm.c) */
 static uint64_t sHomeSince;
 
-static uint64_t now_ms(void)
-{
-    struct timespec ts;
-
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
-}
+static uint64_t now_ms(void) { return (uint64_t)(now_us() / 1e3); }
 
 static int bit(const unsigned long *a, int n)
 {
@@ -251,11 +251,13 @@ static void ev_scan(void)
 
 extern void arm_log_flush_exit(void);
 
-/* leave now: flush the log and end the process (SDL's DRM state is restored by the kernel
- * when the process goes) */
+/* leave now */
 void arm_exit_now(void)
 {
-    sQuit = 1;
+    if (__atomic_exchange_n(&sQuit, 1, __ATOMIC_ACQ_REL))       /* another thread is already at it */
+        for (;;)
+            pause();
+    arm_window_quit();                  /* the picture first: black, and held until RetroArch shows its own */
     arm_log_flush_exit();
 }
 
@@ -277,7 +279,7 @@ void arm_poll(void)
     while (SDL_PollEvent(&e))
     {
         if (e.type == SDL_QUIT)
-            sQuit = 1;
+            arm_exit_now();
     }
     for (i = 0; i < sEvN; i++)
     {

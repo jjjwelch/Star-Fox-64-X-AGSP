@@ -11,11 +11,15 @@ float arm_cfg_float(const char *key, float def);
 void arm_log_open(void);
 void arm_log_write(const char *s);
 
-/* video: the window and the GLES2 context (SDL, KMS/DRM) */
-int arm_video_open(int *w, int *h);          /* 0 ok */
-void arm_video_swap(void);
-void *arm_gl_proc(const char *name);
-int arm_video_swap_interval(void);
+void arm_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+/* the display's beat, which the game's vertical blanks keep to: 60 a second, in step with the pictures shown */
+void arm_display_beat(double us);
+/* the game's pace (src/gfx/gfx_dc.c): wait for the end of a step of that many blanks; is the step it is on already over? then it goes without a picture */
+void arm_pace(int blanks);
+int arm_step_late(int blanks);
+/* this picture is drawn over the last one (gfx_arm.c) */
+void gfx_arm_over(uint8_t r, uint8_t g, uint8_t b, uint8_t share);
 
 /* input and quitting, once a frame from the render thread */
 void arm_poll(void);
