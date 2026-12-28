@@ -2169,9 +2169,16 @@ void Map_Prologue_Update(void) {
 
         case 1:
             if ((sMapTimer3 == 0) && (gFillScreenAlpha == 0)) {
+#if defined(TARGET_ARM)
+                /* ARM: once. The text is at 205 for three or four steps, each of which began the narration again */
+                if (((s32) sPrologueTextYpos == 205) && ((s32) (sPrologueTextYpos + sPrologueTextScrollSpeed) != 205)) {
+                    Audio_PlayVoiceWithoutBGM(1000);
+                }
+#else
                 if ((s32) sPrologueTextYpos == 205) {
                     Audio_PlayVoiceWithoutBGM(1000);
                 }
+#endif
 
                 if (sPrologueTextYpos > -355.0f) {
                     sPrologueTextYpos -= sPrologueTextScrollSpeed;

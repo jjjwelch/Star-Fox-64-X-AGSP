@@ -172,8 +172,13 @@ void xbox_settings_save(void) {
         remove(tmp);
         return;
     }
+#if defined(TARGET_ARM)
+    /* ARM: "U:" is only known to winshim.c's own file calls */
+    if (!MoveFileA(tmp, path)) {
+#else
     remove(path);
     if (rename(tmp, path) != 0) {
+#endif
         dbglog(DBG_WARNING, "settings: cannot replace %s\n", path);
         return;
     }

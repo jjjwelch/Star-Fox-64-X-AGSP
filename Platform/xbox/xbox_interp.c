@@ -30,6 +30,9 @@
  * to one draw per logic frame for a second before trying again.
  */
 #include "global.h"
+#if defined(TARGET_ARM)
+unsigned arm_late_steps(void); /* Platform/arm/arm_video.c */
+#endif
 
 #define POOL_MTX ((s32) ARRAY_COUNT(((GfxPool*) 0)->mtx))
 #define HASH_SIZE 4096 /* power of two, > 2 * POOL_MTX */
@@ -299,12 +302,17 @@ int XboxInterp_Draws(unsigned int busyUs, int draws) {
     }
     /* the time it has is `draws` blanks of 16.68 ms; keep a little back */
 #if defined(TARGET_ARM)
-    /* ARM: where it keeps not fitting, longer and longer until the next try (two seconds, then four ... half a minute), so that the pace is even */
+    /* ARM: what counts is whether draws come late (time spent waiting for the display is not work). Where it keeps not fitting, longer and longer until the next try (two seconds, then four ... half a minute), so that the pace is even */
     {
         static s32 sMisses, sPause = 60, sGood;
+        static u32 sLate;
+        const u32 late = arm_late_steps();
+        const s32 missed = late != sLate;
+
+        sLate = late;
 
         if (draws > 1) {
-            if (busyUs > (u32) draws * 16200u) {
+            if (missed) {
                 sGood = 0;
                 if (++sMisses >= 6) {
                     sMisses = 0;

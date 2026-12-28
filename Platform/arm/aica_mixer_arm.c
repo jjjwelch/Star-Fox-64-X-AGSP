@@ -32,6 +32,7 @@
 #include "arm.h"
 
 static Voice sV[64];
+static volatile uint32_t sPlayed[64], sKeys[64];        /* samples a voice has gone through since its key on, and how many of those it has had */
 static pthread_mutex_t sLock;  /* key on/off from the firmware vs the mix */
 static int sLockReady;
 
@@ -60,6 +61,8 @@ void aica_mixer_key_on(int ch)
     v->scale = 127;
     v->loop_saved = 0;
     v->keyed = 1;
+    sPlayed[ch] = 0;
+    sKeys[ch]++;
     v->playing = (v->lea > 0 && v->data != NULL);
     if (v->playing)
     {
@@ -75,6 +78,11 @@ void aica_mixer_key_off(int ch)
     sV[ch].keyed = 0;
     sV[ch].playing = 0;
 }
+
+/* how far a voice has played, for what is written into sound RAM as it goes (src/audio/aica_synth.c's long samples): the mix is made in bursts, when the
+ * sound device has room for one, so the clock doesn't say */
+uint32_t aica_mixer_played(int ch) { return sPlayed[ch]; }
+uint32_t aica_mixer_keys(int ch) { return sKeys[ch]; }
 
 uint32_t aica_mixer_pos(int ch)
 {
@@ -245,7 +253,12 @@ static void mix(int16_t *out)
             gR *= sPanGain[dipan & 0x0F];       /* to the left */
         else
             gL *= sPanGain[dipan & 0x0F];       /* to the right */
-        k = voice_run(v, step, s, n);
+        {
+            const uint32_t was = v->frac;
+
+            k = voice_run(v, step, s, n);
+            sPlayed[ch] += (uint32_t)((was + (uint64_t)step * (uint32_t)k) >> 16);
+        }
         if (gL != 0.0f) add_in(accL, s, gL, k);
         if (gR != 0.0f) add_in(accR, s, gR, k);
     }

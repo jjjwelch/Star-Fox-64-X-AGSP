@@ -174,13 +174,15 @@ extern volatile uint64_t vblticker;
 extern int genwait_wait(void *obj, const char *mesg, int timeout, void (*callback)(void *));
 unsigned gArmSkipped, gArmLate;
 static uint64_t sStepEnd;
+static unsigned sLateEver;
+unsigned arm_late_steps(void) { return sLateEver; }
 
 void arm_pace(int blanks)
 {
     const uint64_t now = vblticker;
 
     sStepEnd += (uint64_t)blanks;
-    if (now > sStepEnd) gArmLate++;
+    if (now > sStepEnd) { gArmLate++; sLateEver++; }
     if (now > sStepEnd + 8 || !arm_cfg_int("keepspeed", 1)) { if (now > sStepEnd) sStepEnd = now; }     /* too far behind (a scene was loaded): start again from here */
     while (vblticker < sStepEnd) genwait_wait((void *)&vblticker, NULL, 20, NULL);
 }

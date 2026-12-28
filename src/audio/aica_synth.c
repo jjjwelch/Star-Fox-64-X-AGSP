@@ -91,7 +91,15 @@ typedef struct {
     s32 cur, quant; u32 srcPos; s32 loopCur, loopQuant; u32 haveLoopSnap;
     u32 written, freq; u64 startUs; int done;
     u32 sentFreq; u8 sentVol, sentPan;   /* last freq/vol/pan pushed to AICA; gate re-push */
+#if defined(TARGET_ARM)
+    u32 key0;                            /* ARM: the channel's key ons when it was asked to start */
+#endif
 } Stream;
+#if defined(TARGET_ARM)
+/* ARM: where the channel really is (Platform/arm/aica_mixer_arm.c). By the clock, what was still to be played was written over, and heard as an echo */
+u32 aica_mixer_played(int ch);
+u32 aica_mixer_keys(int ch);
+#endif
 static Stream sStreams[MAX_STREAMS];
 
 
@@ -344,6 +352,9 @@ static void stream_start(s32 noteIndex, const AicaSampleDesc* d, u32 freq, u32 v
     s->loopStart = d->loop_start; s->loopEnd = d->loop_end ? d->loop_end : d->nsamples;
     s->cur = 0; s->quant = 127; s->srcPos = 0; s->haveLoopSnap = 0; s->written = 0; s->freq = freq;
     s->done = 0;
+#if defined(TARGET_ARM)
+    s->key0 = aica_mixer_keys(ch);
+#endif
     stream_fill(s, STREAM_RING_SAMPLES);
     {
         AICA_CMDSTR_CHANNEL(tmp, cmd, chan);
@@ -361,8 +372,12 @@ static void stream_start(s32 noteIndex, const AicaSampleDesc* d, u32 freq, u32 v
 }
 
 static int stream_service(Stream* s, u32 vol, u32 pan) {
+#if defined(TARGET_ARM)
+    u32 consumed = aica_mixer_keys(s->channel) != s->key0 ? aica_mixer_played(s->channel) : 0;
+#else
     u64 now = timer_us_gettime64();
     u32 consumed = (u32)(((u64)s->freq * (now - s->startUs)) / 1000000ULL);
+#endif
     u32 target;
     if (!s->loopFlag && consumed >= s->nsamples) return 0;
     target = (consumed + STREAM_RING_SAMPLES - STREAM_GUARD) & ~15u;

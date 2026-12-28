@@ -40,7 +40,9 @@ line with pictures a second and where the time went.
 ## Sound
 
 `aica_mixer_arm.c` mixes the 64 voices a hundred samples at a time with NEON into ALSA. It gives the same samples as the one that played the chip
-sample by sample: `tools/arm/test/mixtest.c` compares them.
+sample by sample: `tools/arm/test/mixtest.c` compares them. Samples too long for a channel (the narration, long speeches) are written into a ring
+in sound RAM as they play (`src/audio/aica_synth.c`), by where the mixer says the voice is: it mixes in bursts, when the device has room, so the
+clock is no guide (what was still to be played was written over, an echo).
 
 ## Testing without the console
 

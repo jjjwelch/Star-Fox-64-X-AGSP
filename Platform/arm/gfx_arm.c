@@ -324,6 +324,18 @@ void gfx_arm_quad(const pvr_vertex_t *q, float z)
     if (gGpu.m->list == GPU_BLENDED && gGpu.m->src == GFX_BLENDF_SRCALPHA && gGpu.m->dst != GFX_BLENDF_ZERO && gGpu.m->env != GFX_TEXENV_REPLACE &&
         gGpu.m->env != GFX_TEXENV_MODULATE && ((q[0].argb | q[1].argb | q[2].argb | q[3].argb) >> 24) == 0) return;    /* clear glass: a fade that is over */
     if (gGpu.m->list == GPU_BLENDED && !gGpu.m->textured && ((q[0].argb | q[1].argb | q[2].argb | q[3].argb) >> 24) == 0 && gGpu.m->src == GFX_BLENDF_SRCALPHA) return;
+    if (n == 0 && gGpu.m->list == GPU_OPAQUE && !gGpu.m->textured && !f->keep && q[0].argb == q[3].argb && q[0].argb == q[1].argb && q[0].argb == q[2].argb &&
+        q[0].x < 17.0f && q[0].y < 17.0f && q[3].x > 623.0f && q[3].y > 463.0f)
+    {
+        /* the background, before anything else (inside the N64's edge, which is seen here): what the picture is cleared to, not a layer of pixels */
+        for (i = 0; i < 3; i++)
+        {
+            const uint32_t c = (q[0].argb >> (16 - 8 * i) & 255) + (q[0].oargb >> (16 - 8 * i) & 255);
+
+            f->bg[i] = c > 255 ? 1.0f : (float)c / 255.0f;
+        }
+        return;
+    }
     if (gGpu.m->list != GPU_BLENDED && !gGpu.m->test && gGpu.m->write && z > sNearest)
     {
         /* drawn over everything so far, and nearer than all of it: the depth buffer settles it */
