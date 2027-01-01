@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""hdpack.py PACK OUT [--max 512] [--not REGEX] [--any-palette] [--sprites REGEX] [--also LIST] [--light F:S,...] -- a texture pack for emulators (its folder, or a zip file, of NAME#sum#format#size... pictures) made into
+"""hdpack.py PACK OUT [--max 512] [--times 8] [--not REGEX] [--any-palette] [--sprites REGEX] [--also LIST] [--light F:S,...] -- a texture pack for emulators (its folder, or a zip file, of NAME#sum#format#size... pictures) made into
 what the console's program reads (tex_hd.c). Needs Pillow, numpy and etcpak (pip install pillow numpy etcpak).
 
 The pack's pictures are named by what an emulator adds a texture's texels up to. They are made as large as is of use on the console: a quarter of
@@ -75,7 +75,7 @@ def sprites(job):
     return plane, W, H, out
 
 def make(job):
-    path, most, folder, orig, light = job
+    path, most, folder, orig, light, times = job
     import numpy as np
     from PIL import Image
     im = Image.open(fetch(path)).convert("RGBA"); w, h = im.size
@@ -87,8 +87,8 @@ def make(job):
     if light: a[..., :3] = np.sqrt(a[..., :3] * 255.0)
     al = a[..., 3]
     clear = al.min() < 250
-    if orig and orig[0] >= 2 and orig[1] >= 2:          # 8 times the game's own where the chip can keep it small, 4 times where it can't
-        k = 4 if clear else 8; W, H = max(4, min(W, pot(orig[0] * k))), max(4, min(H, pot(orig[1] * k)))
+    if orig and orig[0] >= 2 and orig[1] >= 2:          # 8 times (--times) the game's own where the chip can keep it small, 4 times where it can't
+        k = min(times, 4) if clear else times; W, H = max(4, min(W, pot(orig[0] * k))), max(4, min(H, pot(orig[1] * k)))
     if clear:
         pre = np.dstack([a[..., :3] * al[..., None] / 255.0, al])
         pre = np.dstack([np.asarray(Image.fromarray(pre[..., c]).resize((W, H), Image.BOX if w % W == 0 and h % H == 0 else Image.LANCZOS)) for c in range(4)])
@@ -163,7 +163,7 @@ def write(out, all):
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("pack"); ap.add_argument("out"); ap.add_argument("--max", type=int, default=512)
-    ap.add_argument("--not", dest="no", default="^$"); ap.add_argument("--any-palette", action="store_true"); ap.add_argument("--sprites", default="^$"); ap.add_argument("--also", default=""); ap.add_argument("--light", default=""); ap.add_argument("--jobs", type=int, default=0); o = ap.parse_args(); files = {}
+    ap.add_argument("--not", dest="no", default="^$"); ap.add_argument("--any-palette", action="store_true"); ap.add_argument("--sprites", default="^$"); ap.add_argument("--also", default=""); ap.add_argument("--light", default=""); ap.add_argument("--times", type=int, default=8); ap.add_argument("--jobs", type=int, default=0); o = ap.parse_args(); files = {}
     pack = listing(o.pack)
     for d in sorted(pack):
         if not d.lower().endswith(".png") or re.search(o.no, d): continue
@@ -188,7 +188,7 @@ def main():
             if done[0] % 50 == 0 or done[0] == len(rest) + len(group): print("progress %d %d" % (done[0], len(rest) + len(group)), flush=True)
             yield v
     with ProcessPoolExecutor(o.jobs or min(os.cpu_count() or 2, 61)) as ex:
-        made = dict(zip(rest, told(ex.map(make, [(files[k][0], o.max, files[k][1], size.get(k[:3]), "%d:%d" % k[1:3] in o.light.split(",")) for k in rest], chunksize=4))))
+        made = dict(zip(rest, told(ex.map(make, [(files[k][0], o.max, files[k][1], size.get(k[:3]), "%d:%d" % k[1:3] in o.light.split(","), o.times) for k in rest], chunksize=4))))
         for g, (plane, w, h, pals) in zip(list(group), told(ex.map(sprites, [[files[k][0] for k in g] for g in group.values()], chunksize=4))):
             for k, (kind, pal) in zip(group[g], pals): made[k] = (kind, 1, w, h, (pal, plane))
     write(o.out, {k: (made[k], os.path.dirname(files[k][1])) for k in keys})
