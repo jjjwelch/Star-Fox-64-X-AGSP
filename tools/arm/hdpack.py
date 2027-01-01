@@ -95,9 +95,21 @@ def make(job):
     else: pre = np.dstack([np.asarray(Image.fromarray(a[..., c]).resize((W, H), Image.LANCZOS)) for c in range(3)] + [np.full((H, W), 255, np.float32)]).clip(0, 255)
     return encode(np, Image, pre, clear)
 
+_etc1 = None
+def etc1_of():
+    """etcpak's ETC1. It picks the variant for the processor with another package (archspec); where that isn't there, the plain one is as good"""
+    global _etc1
+    if _etc1 is None:
+        try: from etcpak import compress_etc1_rgb as _etc1
+        except ImportError:
+            import importlib.machinery, importlib.util
+            d = next(iter(importlib.util.find_spec("etcpak").submodule_search_locations)); f = next(os.path.join(d, n) for n in sorted(os.listdir(d)) if n.startswith("_etcpak_none") and n.endswith((".pyd", ".so")))
+            l = importlib.machinery.ExtensionFileLoader("_etcpak_none", f); m = importlib.util.module_from_spec(importlib.util.spec_from_loader("_etcpak_none", l)); l.exec_module(m); _etc1 = m.compress_etc1_rgb
+    return _etc1
+
 def encode(np, Image, small, clear):
     """a picture, its colours multiplied by its alpha -> kind, levels, width, height, what the chip reads"""
-    import etcpak
+    etc1 = etc1_of()
     H, W = small.shape[:2]
     if clear:   # what is seen through has a colour too, which the edge's texels are mixed with: that of its surroundings
         low = np.dstack([np.asarray(Image.fromarray(small[..., c]).resize((max(1, W // 16), max(1, H // 16)), Image.BOX).resize((W, H), Image.BILINEAR)) for c in range(4)])
@@ -115,7 +127,7 @@ def encode(np, Image, small, clear):
         ch, cw = cur.shape[:2]; u = np.rint(cur).astype(np.uint8)
         if kind == ETC1:
             pad = np.pad(u, ((0, max(0, 4 - ch)), (0, max(0, 4 - cw)), (0, 0)), "edge") if ch < 4 or cw < 4 else u
-            pad = np.ascontiguousarray(pad); out += etcpak.compress_etc1_rgb(pad.tobytes(), pad.shape[1], pad.shape[0])
+            pad = np.ascontiguousarray(pad); out += etc1(pad.tobytes(), pad.shape[1], pad.shape[0])
         elif kind == LA88: out += np.ascontiguousarray(u[..., [1, 3]]).tobytes()
         else:
             v = cur.astype(np.float32)
