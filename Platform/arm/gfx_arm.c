@@ -22,6 +22,7 @@
 #include "xbox_settings.h"
 #include "arm.h"
 #include "gpu_arm.h"
+#include "tex_hd.h"
 
 struct GpuBuild gGpu;
 int xbox_pvr_tr_sorted;                 /* the menu's SORT TRANSLUCENCY */
@@ -54,6 +55,7 @@ typedef struct Gone { int32_t tex; uint32_t pic; } Gone;
 static Gone sGone[GPU_MAX_TEX];
 static uint32_t sGoneAt, sGoneN;
 #define KEEP 4
+static HdPic sPicHd = { .kind = 255 };  /* the next texture's finer picture, if its kind isn't 255 */
 
 static void upload(int32_t tex, int w, int h, uint32_t type, void *data)
 {
@@ -64,12 +66,12 @@ static void upload(int32_t tex, int w, int h, uint32_t type, void *data)
     {
         GpuUpload *n = realloc(f->up, (f->upMax ? f->upMax * 2 : 256) * sizeof(*n));
 
-        if (n == NULL) { free(data); return; }
+        if (n == NULL) { if (sPicHd.kind == 255) free(data); return; }
         f->up = n;
         f->upMax = f->upMax ? f->upMax * 2 : 256;
     }
     u = &f->up[f->nup++];
-    u->tex = tex; u->w = (uint16_t)w; u->h = (uint16_t)h; u->type = type; u->data = data;
+    u->tex = tex; u->w = (uint16_t)w; u->h = (uint16_t)h; u->format = GL_RGBA; u->type = type; u->data = data; u->levels = u->keep = 0;
 }
 
 static void tex_let_go(int32_t t)
@@ -419,6 +421,55 @@ extern int gfx_pvr_next_opaque;
 
 static uint32_t pot(uint32_t v) { uint32_t p = 8; while (p < v) p <<= 1; return p; }
 
+extern uint16_t gTextCharPalettes[4][16];
+
+/* ---- finer pictures (tex_hd.h), from sf64hd.dat if it is there and sf64.ini doesn't say hdtextures=0 */
+static int sHd, sTexLog;
+
+/* The texture in N64 memory that the interpreter is about to convert: its texels (16 and 32-bit ones are kept in our byte order), bytes, the tile's line, what is
+ * loaded and what the tile has; tlut: the palettes as the game has them, or none, and which of them (of 16 colours). */
+void gfx_arm_finer(const void *addr, uint32_t bytes, uint32_t line, int fmt, int siz, int tw, int th, const uint16_t *tlut, int number)
+{
+    static uint8_t t[8192];
+    uint16_t pal[256];
+    const int stride = siz == G_IM_SIZ_32b ? (int)line * 2 : (int)line, w = siz == G_IM_SIZ_4b ? stride * 2 : stride >> (siz - 1), h = stride ? (int)bytes / stride : 0;
+    uint32_t i, crc = 0, palSum = 0;
+    int k, there = 0, letters, which = number;
+
+    sPicHd.kind = 255;
+    if ((!sHd && !sTexLog) || sInvert || !addr || w < 1 || h < 1 || bytes > sizeof(t)) return;
+    memcpy(t, addr, bytes);
+    if (siz == G_IM_SIZ_16b) for (i = 0; i + 1 < bytes; i += 2) { const uint8_t c = t[i]; t[i] = t[i + 1]; t[i + 1] = c; }
+    if (siz == G_IM_SIZ_32b) for (i = 0; i + 3 < bytes; i += 4) { uint32_t c; memcpy(&c, t + i, 4); c = __builtin_bswap32(c); memcpy(t + i, &c, 4); }
+    if (fmt == G_IM_FMT_CI)
+    {
+        if (!tlut) return;
+        /* (the emulators look at twice the distance for a 16-colour palette that isn't the first; the packs' sums are so) */
+        letters = siz == G_IM_SIZ_4b && tlut == gTextCharPalettes[0];
+        if (letters && number > 1) number = 0;          /* past the letters' palettes: below */
+        else letters = 0;
+        for (i = 0; i < 256; i++) { const uint16_t c = siz != G_IM_SIZ_4b || i < 16 ? tlut[i + (siz == G_IM_SIZ_4b ? number * 32 : 0)] : 0; pal[i] = (uint16_t)(c << 8 | c >> 8); }
+    }
+    for (k = 0; k < 2 && !there; k++)   /* what the emulators add up is the tile, mostly all that is loaded */
+    {
+        const int cols = k ? w : tw < w ? tw : w, rows = k ? h : th < h ? th : h;
+
+        if (k && cols == (tw < w ? tw : w) && rows == (th < h ? th : h)) break;
+        crc = tex_crc(t, 0, siz, cols, rows, stride, 0);
+        if (fmt == G_IM_FMT_CI) palSum = tex_crc_palette(t, siz, cols, rows, stride, (const uint8_t *)pal);
+        if (fmt == G_IM_FMT_CI && letters)              /* what lies there on the N64 comes to these, for the third letter and the fourth of each four */
+        {
+            static const uint32_t past[2][4] = { { 0x21BA231D, 0x259E26AC, 0x2B127ECF, 0x0CE04832 }, { 0x146C7862, 0x2D53630B, 0x44342DFF, 0 } };
+
+            for (i = 0; i < 4 && !there; i++) { palSum = past[which == 3][i]; there = hd_find(crc, palSum, fmt, siz, &sPicHd) && sPicHd.kind < HD_ROW8; }
+        }
+        else there = hd_find(crc, palSum, fmt, siz, &sPicHd) && sPicHd.kind < HD_ROW8;
+        if (sTexLog) arm_log("tex: %08X %d %d %dx%d %08X of %dx%d%s\n", crc, fmt, siz, cols, rows, palSum, w, h, there ? " there" : "");
+        if (sTexLog && fmt == G_IM_FMT_CI && tlut == gTextCharPalettes[0]) arm_log("letter: %08X of %d%s\n", crc, which, there ? "" : " missed");
+    }
+    if (!there) sPicHd.kind = 255;
+}
+
 static void upload_texture(const uint16_t *src, int w, int h, unsigned int fmt)
 {
     Tex *t = &sTex[sBound];
@@ -454,9 +505,23 @@ static void upload_texture(const uint16_t *src, int w, int h, unsigned int fmt)
     if (t->gpu && t->used == sPic) { tex_let_go(t->gpu); t->gpu = 0; }
     if (t->gpu == 0) t->gpu = tex_number();
     if (t->gpu == 0) { free(d); return; }
-    upload(t->gpu, (int)pw, (int)ph, is4444 ? GL_UNSIGNED_SHORT_4_4_4_4 : GL_UNSIGNED_SHORT_5_5_5_1, d);
-    t->us = (float)w / (float)pw;
-    t->vs = (float)h / (float)ph;
+    if (sPicHd.kind != 255)
+    {
+        GpuFrame *f = gGpu.f;
+        const uint32_t had = f->nup;
+
+        free(d);
+        upload(t->gpu, sPicHd.w, sPicHd.h, sPicHd.type, (void *)sPicHd.data);
+        if (f->nup > had) { f->up[had].format = sPicHd.format; f->up[had].levels = sPicHd.levels; f->up[had].keep = 1; }
+        t->us = t->vs = 1.0f;
+        sPicHd.kind = 255;
+    }
+    else
+    {
+        upload(t->gpu, (int)pw, (int)ph, is4444 ? GL_UNSIGNED_SHORT_4_4_4_4 : GL_UNSIGNED_SHORT_5_5_5_1, d);
+        t->us = (float)w / (float)pw;
+        t->vs = (float)h / (float)ph;
+    }
     t->opaque = (uint8_t)gfx_pvr_next_opaque;
     gfx_pvr_next_opaque = 0;
     sTexMade++;
@@ -537,6 +602,8 @@ void gfx_arm_open(void)
     if (gGpu.aux) return;
     gGpu.aux = malloc(GPU_MAX_VERTS * sizeof(GpuAux));
     sFilter = arm_cfg_int("filter", -1);
+    sTexLog = arm_cfg_int("texlog", 0);
+    if (arm_cfg_int("hdtextures", 1)) sHd = hd_open("sf64hd.dat");
     if (!gGpu.aux || gpu_draw_start() != 0) { dbglog(DBG_CRITICAL, "gpu: the renderer did not start\n"); arm_exit_now(); }
 }
 

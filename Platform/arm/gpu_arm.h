@@ -30,7 +30,10 @@ typedef struct GpuMat {
 
 typedef struct GpuRun { uint32_t first, count; uint16_t mat, seg; float z; } GpuRun;    /* triangles that aren't blended, in the order they came */
 typedef struct GpuTri { float key; uint16_t mat, i[3]; } GpuTri;                         /* a blended one */
-typedef struct GpuUpload { int32_t tex; uint16_t w, h; uint32_t type; void *data; } GpuUpload;          /* no data: away with it */
+/* no data: away with it. levels: the smaller copies are in the data too, so many in all (0: there are none); format GPU_ETC1: that. keep: the data stays
+ * where it is */
+#define GPU_ETC1 0x8D64
+typedef struct GpuUpload { int32_t tex; uint16_t w, h; uint32_t format, type; void *data; uint8_t levels, keep; } GpuUpload;
 
 #define GPU_MAX_VERTS 40000
 #define GPU_MAX_IDX   (3 * 40000)

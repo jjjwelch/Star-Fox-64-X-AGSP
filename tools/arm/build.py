@@ -21,7 +21,7 @@ SWAP = {  # upstream Xbox file -> ARM replacement
     "Platform/xbox/xbox_main.c": "Platform/arm/arm_main.c",
 }
 ROM_DERIVED = ("src/dc/ast_radio.c", "src/audio/aica_sample_table.c")
-EXTRA = ["Platform/arm/winshim.c", "Platform/arm/arm_video.c", "Platform/arm/arm_window.c", "Platform/arm/gl_shim.c", "Platform/arm/drm_shim.c"]
+EXTRA = ["Platform/arm/winshim.c", "Platform/arm/arm_video.c", "Platform/arm/arm_window.c", "Platform/arm/gl_shim.c", "Platform/arm/drm_shim.c", "Platform/arm/tex_hd.c"]
 
 DEFS = ["TARGET_XBOX=1", "TARGET_ARM=1", "COMPILER_GCC", "NON_MATCHING=1", "AVOID_UB=1", "GBI_FLOATS",
         "VERSION_US=1", "_MIPS_SZLONG=32", "F3DEX_GBI", "LANGUAGE_C", "_LANGUAGE_C",

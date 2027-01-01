@@ -79,3 +79,6 @@ tools/aica/_ya2beam.so
 # ARM port: generated from the ROM by tools/arm/arm_assets.py, and build output
 /Platform/arm/gen/
 /build/
+
+# finer textures (hdpack.py)
+*hd.dat

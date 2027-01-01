@@ -39,6 +39,7 @@ static unsigned sBuf;
 /* ------------------------------------------------------------------------------------------------ textures, by the game side's numbers */
 static GLuint sTex[GPU_MAX_TEX];
 static uint8_t sSampler[GPU_MAX_TEX];           /* what is set on it: 1 | filter << 1 | wrap u << 2 | wrap v << 4 */
+static uint8_t sMips[GPU_MAX_TEX];              /* it has its smaller copies (1), or is a finer picture without them (2) */
 static GLuint sBound;
 
 static void bind_tex(GLuint t)
@@ -52,13 +53,14 @@ static void use_tex(const GpuMat *m)
 {
     static const GLint wrap[4] = { GL_REPEAT, GL_MIRRORED_REPEAT, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE };
     const uint8_t want = (uint8_t)(1 | m->filter << 1 | m->wu << 2 | m->wv << 4), have = sSampler[m->tex];
+    const int n = m->tex, filter = m->filter;
 
     bind_tex(sTex[m->tex]);
     if (have == want) return;
     if (!have || ((have ^ want) & 2))
     {
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, m->filter ? GL_LINEAR : GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, m->filter ? GL_LINEAR : GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, sMips[n] == 1 ? GL_LINEAR_MIPMAP_NEAREST : sMips[n] || filter ? GL_LINEAR : GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, sMips[n] || filter ? GL_LINEAR : GL_NEAREST);
     }
     if (!have || ((have ^ want) & 12)) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap[want >> 2 & 3]);
     if (!have || ((have ^ want) & 48)) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap[want >> 4 & 3]);
@@ -83,8 +85,28 @@ static void uploads(GpuFrame *f)
         }
         if (sTex[u->tex] == 0) { glGenTextures(1, &sTex[u->tex]); sSampler[u->tex] = 0; }
         bind_tex(sTex[u->tex]);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, u->w, u->h, 0, GL_RGBA, u->type, u->data);
-        free(u->data);
+        if (u->levels)                          /* a finer picture (tex_hd.h), with its smaller copies */
+        {
+            const uint8_t *p = u->data;
+            int k, w = u->w, h = u->h;
+
+            for (k = 0; k < u->levels; k++)
+            {
+                const int n = u->format == GPU_ETC1 ? (w + 3) / 4 * ((h + 3) / 4) * 8 : w * h * 2;
+
+                if (u->format == GPU_ETC1) glCompressedTexImage2D(GL_TEXTURE_2D, k, GPU_ETC1, w, h, 0, n, p);
+                else glTexImage2D(GL_TEXTURE_2D, k, u->format, w, h, 0, u->format, u->type, p);
+                p += n;
+                w = w > 1 ? w / 2 : 1; h = h > 1 ? h / 2 : 1;
+            }
+            if (sMips[u->tex] != (u->levels > 1 ? 1 : 2)) { sMips[u->tex] = u->levels > 1 ? 1 : 2; sSampler[u->tex] = 0; }
+        }
+        else
+        {
+            glTexImage2D(GL_TEXTURE_2D, 0, u->format, u->w, u->h, 0, u->format, u->type, u->data);
+            if (sMips[u->tex]) { sMips[u->tex] = 0; sSampler[u->tex] = 0; }
+        }
+        if (!u->keep) free(u->data);
         u->data = NULL;
     }
     f->nup = 0;
@@ -189,7 +211,7 @@ static Prog *program(uint32_t key)
     if (key & (P_OFS | P_FOG)) n += snprintf(fs + n, sizeof(fs) - n, "varying lowp vec4 vOfs;\n");
     if (key & P_FOG) n += snprintf(fs + n, sizeof(fs) - n, "uniform lowp vec3 uFog;\n");
     n += snprintf(fs + n, sizeof(fs) - n, "void main() {\n");
-    if (tex) n += snprintf(fs + n, sizeof(fs) - n, " vec4 t = texture2D(uTex, vUV);\n");
+    if (tex) n += snprintf(fs + n, sizeof(fs) - n, " vec4 t = texture2D(uTex, vUV, -1.0);\n");
     if (key & (P_TEST | P_ALPHA | P_CLEAR)) n += snprintf(fs + n, sizeof(fs) - n, " float a = %s;\n", a);
     if (key & P_TEST) n += snprintf(fs + n, sizeof(fs) - n, " if (a < 0.7519) discard;\n");
     else if (key & P_CLEAR) n += snprintf(fs + n, sizeof(fs) - n, " if (a < 0.004) discard;\n");

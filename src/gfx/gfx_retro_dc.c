@@ -1125,6 +1125,17 @@ static void __attribute__((noinline)) import_texture(int tile) {
 
     shz_dcache_alloc_line(rgba16_buf);
 
+#if defined(TARGET_ARM)
+    {   /* a finer picture for it (gfx_arm.c); not for what the game changes as it goes */
+        extern void gfx_arm_finer(const void* addr, uint32_t bytes, uint32_t line, int fmt, int siz, int tw, int th, const uint16_t* tlut, int number);
+
+        if (!alpha_noise && !do_the_blur && !(rendering_state.textures[tile]->dirty & TEX_DYNAMIC))
+            gfx_arm_finer(rdp.loaded_texture[tile].addr, rdp.loaded_texture[tile].size_bytes, rdp.texture_tile.line_size_bytes, fmt, siz,
+                          (rdp.texture_tile.lrs - rdp.texture_tile.uls + 4) >> 2, (rdp.texture_tile.lrt - rdp.texture_tile.ult + 4) >> 2,
+                          rdp.palette ? (const uint16_t*) SEGMENTED_TO_VIRTUAL(rdp.palette) : NULL, rdp.last_palette);
+    }
+#endif
+
     // Converters upload directly; the invert post-pass is applied inside gfx_pvr upload via
     // pvr_tex_invert_mask (see gfx_pvr_upload_texture: 4444/1555 channel invert). Nothing here.
     PROF_INC(prof_texup);   // cache miss -> convert + upload
